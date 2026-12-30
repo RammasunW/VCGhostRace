@@ -88,6 +88,10 @@ void TestValidationAndNickname() {
     Check(std::strcmp(WeaponAssetName(17), "colt45") == 0, "WEAPONTYPE_COLT45 -> colt45");
     Check(std::strcmp(WeaponAssetName(23), "uzi") == 0, "WEAPONTYPE_UZI -> uzi");
     Check(std::strcmp(WeaponAssetName(26), "m4") == 0, "WEAPONTYPE_M4 -> m4");
+    Check(IsValidWeaponType(kWeaponVisualCellphone) &&
+          std::strcmp(WeaponAssetName(kWeaponVisualCellphone), "cellphone") == 0,
+        "Cellphone visual ID 37 -> cellphone");
+    Check(!IsValidWeaponType(38), "Rejects invalid weaponType 38");
 
     // 22-bone STATE_PED packet size and validation.
     StatePedPacket ped22{};
@@ -107,6 +111,8 @@ void TestValidationAndNickname() {
         Check(img.ReadEntry("male01.txd", bytes) && bytes.size() > 1000, "ImgArchive reads male01.txd");
         Check(img.ReadEntry("player.dff", bytes) && bytes.size() > 1000, "ImgArchive reads player.dff");
         Check(img.ReadEntry("colt45.dff", bytes) && bytes.size() > 1000, "ImgArchive reads colt45.dff");
+        Check(img.ReadEntry("cellphone.dff", bytes) && bytes.size() > 500, "ImgArchive reads cellphone.dff");
+        Check(img.ReadEntry("cellphone.txd", bytes) && bytes.size() > 500, "ImgArchive reads cellphone.txd");
         Check(img.ReadEntry("pcj600.dff", bytes) && bytes.size() > 1000, "ImgArchive reads pcj600.dff");
     }
 }

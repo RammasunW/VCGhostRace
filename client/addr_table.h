@@ -232,12 +232,15 @@ namespace offsets {
     inline constexpr size_t kPhysicalMoveSpeed = 0x70;
     inline constexpr size_t kPhysicalTurnSpeed = 0x7C;
 
+    inline constexpr size_t kPedCurWeaponAtomic = 0x1F0; // RpAtomic*
     inline constexpr size_t kPedVehicle = 0x3A8;
     inline constexpr size_t kPedInVehicle = 0x3AC;     // bool
     inline constexpr size_t kPedWeapons = 0x408;       // CWeapon[10], stride 0x18
     inline constexpr size_t kWeaponStride = 0x18;
     inline constexpr size_t kWeaponType = 0x00;        // int32_t
     inline constexpr size_t kPedCurrentWeapon = 0x504; // uint8_t
+    inline constexpr size_t kPedWepModelId = 0x530;    // int32_t
+    inline constexpr int32_t kModelIdCellphone = 258;  // MI_MOBILE
 
     inline constexpr size_t kVehPrimaryColor = 0x1A0;   // uint8_t
     inline constexpr size_t kVehSecondaryColor = 0x1A1; // uint8_t

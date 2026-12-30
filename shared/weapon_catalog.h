@@ -5,6 +5,7 @@
 namespace vcgr {
 
 // Maps GTA Vice City eWeaponType (0..36, verified against reVC WeaponType.h & default.ide)
+// plus virtual visual ID 37 for MI_MOBILE (258) during phone calls
 // to the corresponding .dff / .txd base name in models\gta3.img. Returns nullptr for unarmed/non-mesh.
 inline const char* WeaponAssetName(uint8_t weaponType) {
     switch (weaponType) {
@@ -42,6 +43,7 @@ inline const char* WeaponAssetName(uint8_t weaponType) {
         case 33: return "minigun";
         case 34: return "bomb";
         case 36: return "camera";
+        case 37: return "cellphone"; // kWeaponVisualCellphone (MI_MOBILE = 258)
         default: return nullptr;
     }
 }

@@ -304,13 +304,21 @@ void GhostRenderer::SampleLocalPlayer(uint64_t nowMs) {
 
     const auto* pb = reinterpret_cast<const BYTE*>(ped);
     const uint8_t area = static_cast<uint8_t>(*reinterpret_cast<const int32_t*>(addr_->currArea));
+    // Mirror CPed::Render(): only report a held prop when m_pCurWeaponAtomic is active.
+    // During phone calls, AnswerMobile() swaps m_pCurWeaponAtomic to MI_MOBILE (cellphone).
+    void* curWepAtomic = *reinterpret_cast<void* const*>(pb + offsets::kPedCurWeaponAtomic);
+    const int32_t wepModelId = *reinterpret_cast<const int32_t*>(pb + offsets::kPedWepModelId);
     const uint8_t wepSlot = pb[offsets::kPedCurrentWeapon];
     uint8_t wepType = 0;
-    if (wepSlot < 10) {
-        const int32_t wt = *reinterpret_cast<const int32_t*>(
-            pb + offsets::kPedWeapons + wepSlot * offsets::kWeaponStride + offsets::kWeaponType);
-        if (wt >= 0 && wt <= 36)
-            wepType = static_cast<uint8_t>(wt);
+    if (curWepAtomic != nullptr) {
+        if (wepModelId == offsets::kModelIdCellphone) {
+            wepType = kWeaponVisualCellphone;
+        } else if (wepSlot < 10) {
+            const int32_t wt = *reinterpret_cast<const int32_t*>(
+                pb + offsets::kPedWeapons + wepSlot * offsets::kWeaponStride + offsets::kWeaponType);
+            if (wt >= 0 && wt <= 36)
+                wepType = static_cast<uint8_t>(wt);
+        }
     }
 
     LocalSnapshot snap{};

@@ -265,8 +265,10 @@ inline bool IsValidVehicleModel(uint16_t modelId) {
     return modelId >= 130u && modelId <= 239u;
 }
 
+inline constexpr uint8_t kWeaponVisualCellphone = 37u;
+
 inline bool IsValidWeaponType(uint8_t weaponType) {
-    return weaponType <= 36u;
+    return weaponType <= kWeaponVisualCellphone;
 }
 
 inline void SanitizeNickname(const char* src, char out[kNicknameBufSize]) {
