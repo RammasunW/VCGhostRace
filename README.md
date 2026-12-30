@@ -2,29 +2,76 @@
 
 Display opponents in singleplayer **Grand Theft Auto: Vice City** speedrun races as half-transparent, display-only ghosts with ASCII English nametags.
 
-> **Status:** Phase 0 (address verification & read-only JP smoke probe). Networking, ghost models, and UI start in Phase 1+.
+> **Status:** Phase 4 (JP 2004 release candidate, Protocol v3). Full private `gta3.img` ped/weapon/vehicle/wheel rendering, live 22-bone on-foot & driving animations, car colors, doors/damage, headlights, flashing sirens, cellphone prop, replay freeze, bilingual UI, and hardened UDP relay server. INTL 1.0 support is planned for Phase 5.
 
 [简体中文说明](README.zh-CN.md)
 
-## Design Summary
+## Features
 
-- **Primary target:** GTA Vice City JP (`0x40758BC6`); INTL 1.0 (`0x504D6947`) planned in Phase 5 (no cross-play; mismatched versions rejected at handshake).
-- **Zero speedrun interference:** No `CStreaming::RequestModel`, no `CWorld`/`CPools` entity allocation, no `CGeneral::GetRandomNumber()` calls, no collision/audio/FX/blips.
-- **Asset loading (Phase 2/3):** Placeholder-first in Phase 1, then a private `gta3.dir`/`gta3.img` LRU loader leaving `CStreaming` and `CCarCtrl::CarFreqArrays` untouched.
-- **Pose sync:** Compact quantized bone rotations (4 B/bone) rather than `CAnimBlend` IDs.
-- **Vehicle visuals:** Colors, wheel steer/spin, bike lean, rotors, doors/damage, plus visual-only headlights and flashing sirens.
-- **Bilingual UI:** English and Simplified Chinese (`Auto` detects Windows UI language).
-- **Server:** Self-hostable Windows console relay in C++ (`server.ini`, default UDP `27888`, 1 room/port, adaptive 30/20/15 Hz tick rate, default max 20 players).
-- **Compatibility:** `SpeedrunSilentPatchVC.asi` (SSP), `zz_VC-LocalUserFiles.asi`, and `d3d8to9` wrappers (pure RenderWare / `CFont` draws).
-- **Default hotkeys (user-configurable with modifiers):** `F8` (panel), `Ctrl+Shift+G` (toggle ghosts), `Ctrl+Shift+N` (cycle nametag visibility). `F1`–`F3` stay reserved for replays.
+- **Zero speedrun interference:** Never calls `CStreaming::RequestModel`, never allocates entities in `CWorld`/`CPools`, never calls `CGeneral::GetRandomNumber()`, zero collision, zero audio, zero particle FX, zero radar blips, and zero game corona/point-light writes. Verified live (`CStreamingChk UNCHANGED`).
+- **Private read-only assets:** Streams peds, weapons (incl. `cellphone`), vehicles (`130–236`), `models\generic\wheels.{TXD,DFF}`, and `data\carcols.dat` through a bounded LRU cache (`32` peds / `24` weapons / `24` vehicles, max `1` load per frame).
+- **Live pose & vehicle sync:** Quantized 22-bone `HAnim` local rotations (both on-foot and driving/bike-leaning/drive-by), vehicle colors, steering/wheel spin, bike lean, heli rotors, boat props, swinging doors, damaged/missing panels, plus visual-only headlights and flashing sirens.
+- **Replay freeze:** Playing a replay (`F1`–`F3`) keeps your ghost parked at its last pre-replay spot instead of teleporting to the replay camera.
+- **Bilingual UI:** Native Win32 settings/connect panel (`EN` / `简体中文`, `Language=auto` detects Windows UI language).
+- **Compatibility:** Compatible with `SpeedrunSilentPatchVC.asi` (SSP), `zz_VC-LocalUserFiles.asi` (uses absolute paths only), and `d3d8to9` wrappers (standard D3D8 states through `RwD3D8SetRenderState`).
 
-## Building Phase 0 Probe
+## Installation (Client — JP 2004)
 
-Run `build.bat` (requires Visual Studio C++ Build Tools x86). Output: `build\VCGhostRaceProbe.asi`.
+1. Copy `VCGhostRace.asi` and `VCGhostRace.ini` into your GTA Vice City JP folder (same directory as `gta-vc.exe`, PE timestamp `0x40758BC6`).
+2. Launch the game and press **`F8`** to open the settings/connect panel.
+3. Set your ASCII nickname (max 23 chars), choose a built-in skin (`1–7`, `9–106`, `200–233`), enter the host IP and UDP port (default `27888`), and click **Connect**.
+
+## Self-Hosting the Relay Server (Windows)
+
+1. Put `VCGhostRaceServer.exe` and `server.ini` in a folder on the host PC.
+2. Edit `server.ini` if needed (`Port`, `MaxPlayers`, `GameVersion=JP`, `TickRateLow/Mid/High`, `TimeoutMs`, `LogLevel`).
+3. Run `VCGhostRaceServer.exe`.
+4. **Windows Firewall (run once as Administrator on the host):**
+   ```powershell
+   New-NetFirewallRule -DisplayName "VCGhostRace UDP 27888" -Direction Inbound -Action Allow -Protocol UDP -LocalPort 27888
+   ```
+5. **Router port forwarding (for internet races):** Forward external **UDP `27888`** to the host PC's LAN IP (`UDP` only; TCP is not used). Share your public IP (or use Tailscale/ZeroTier/Radmin VPN if behind CGNAT).
+
+> Every player and the server must run the same `protocolVersion` (`3`) and `gameVersion` (`JP`). Mismatched clients are rejected at handshake.
+
+## Default Hotkeys (`VCGhostRace.ini`)
+
+`F1`, `F2`, and `F3` are reserved for GTA Vice City replays. All hotkeys support `Ctrl+`, `Alt+`, and `Shift+` modifiers:
+
+| Action | Default | INI Key |
+| --- | --- | --- |
+| Open / close panel | `F8` | `TogglePanel` |
+| Toggle ghosts on/off | `Ctrl+Shift+G` | `ToggleGhosts` |
+| Cycle nametag mode | `Ctrl+Shift+N` | `CycleNametags` |
+
+Nametag modes: `0` = Hidden behind walls, `1` = Shown behind walls within 100 units (default), `2` = Always visible.
+
+## Local Solo & Multi-Ghost Testing
+
+- **Loopback self-ghost:** Enable **Loopback** in the `F8` panel (or `Loopback=1` under `[Debug]` in `VCGhostRace.ini`) to see your own delayed ghost.
+- **Fake-peer bot harness (dev build):** Run `VCGhostRaceServer.exe`, connect your game to `127.0.0.1:27888` (with Loopback off), then run:
+  ```powershell
+  build\fake_peer.exe --count 5     # orbits police/bike/ped/heli/car bots around you
+  build\fake_peer.exe --count 19    # stress-test a full 20-player room (15 Hz)
+  ```
+
+## Building & Packaging
+
+Requires Visual Studio C++ Build Tools (x86):
+
+- `build.bat` builds all 5 targets into `build\` (`VCGhostRaceProbe.asi`, `VCGhostRaceServer.exe`, `VCGhostRace.asi`, `loopback_check.exe`, `fake_peer.exe`) with `/W4 /WX /O2 /MT`.
+- `package_release.bat` builds, runs `loopback_check.exe`, and creates `release\VCGhostRace-JP-v0.4.0.zip`.
+
+## Troubleshooting
+
+- **Plugin doesn't load:** Check `VCGhostRace.log` next to `VCGhostRace.asi`. Only JP 2004 (`0x40758BC6`) is supported until Phase 5.
+- **Friends time out / can't connect:** Confirm **UDP** (not TCP) `27888` is allowed in Windows Firewall and forwarded on the router, and that host/clients aren't blocked by CGNAT.
+- **Ghosts look solid instead of translucent:** Ensure `DepthPrePass=1` in `VCGhostRace.ini` and `OpacityPercent` is below `100` (default `45`).
+- **Nametags missing:** Check `NametagMode` (`Ctrl+Shift+N`) and make sure `GhostsEnabled=1`.
 
 ## Documentation
 
 - [Architecture](docs/ARCHITECTURE.md)
-- [Protocol Specification](docs/PROTOCOL.md)
+- [Protocol Specification (v3)](docs/PROTOCOL.md)
 - [Verified JP Addresses & Compatibility](docs/JP_ADDRESSES.md)
 - [Future Replay Format (VCTAS note)](docs/FUTURE_REPLAY_FORMAT.md)

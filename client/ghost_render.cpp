@@ -291,6 +291,9 @@ void GhostRenderer::SampleLocalPlayer(uint64_t nowMs) {
     }
 
     if ((flags & kFlagInMenu) != 0) {
+        if (gameState != addr_->playingGameState) {
+            hasPreReplaySample_ = false;
+        }
         LocalSnapshot empty{};
         empty.valid = false;
         empty.sampleTimeMs = nowMs;
@@ -504,7 +507,8 @@ void GhostRenderer::OnAfterRenderEffects() {
 
     const int32_t gameState = *reinterpret_cast<const int32_t*>(addr_->gGameState);
     const uint8_t cutscene = *reinterpret_cast<const uint8_t*>(addr_->cutsceneRunning);
-    if (gameState != addr_->playingGameState || cutscene != 0) {
+    const uint8_t menuActive = *reinterpret_cast<const uint8_t*>(addr_->menuManager + offsets::kMenuActive);
+    if (gameState != addr_->playingGameState || cutscene != 0 || menuActive != 0) {
         frameGhosts_.clear();
         return;
     }

@@ -9,6 +9,7 @@
 #include <cstring>
 #include <limits>
 #include <string>
+#include <vector>
 
 #include "../shared/hotkey.h"
 #include "../shared/protocol.h"
@@ -183,6 +184,16 @@ void TestInterpolationAndReplayFreeze() {
     GhostRenderState rr{};
     Check(piRot.Evaluate(1150, rr) && (rr.rotorAngle > 6.2f || rr.rotorAngle < 0.15f),
         "Wrapped rotor/wheel angle interpolates across 2*pi");
+
+    // Teleport snap (>25 m jump does not smear halfway across the map).
+    GhostSample t1{}, t2{};
+    t1.recvTimeMs = 1000; t1.seq = 1; t1.pos = { 0, 0, 10 };
+    t2.recvTimeMs = 1100; t2.seq = 2; t2.pos = { 100, 0, 10 };
+    PeerInterpolator piSnap;
+    piSnap.Push(t1); piSnap.Push(t2);
+    GhostRenderState rsSnap{};
+    Check(piSnap.Evaluate(1150, rsSnap) && std::fabs(rsSnap.pos.x - 100.0f) < 0.001f,
+        "Teleport >25m snaps cleanly without mid-air smearing");
 }
 
 void SendUdp(SOCKET s, const sockaddr_in& to, const void* data, size_t len) {
@@ -329,6 +340,89 @@ void TestLiveServerRelay() {
     Check(n == sizeof(PeerEventPacket) &&
           reinterpret_cast<PeerEventPacket*>(buf)->kind == static_cast<uint8_t>(PeerEventKind::Leave),
         "Client 2 receives LEAVE on GOODBYE");
+
+    // Fuzz malformed packets against live server (must not crash or stall valid peers).
+    SOCKET fuzz = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    const uint8_t emptyPkt[1] = { 0xFF };
+    SendUdp(fuzz, srv, emptyPkt, sizeof(emptyPkt));
+    uint8_t oversized[600];
+    std::memset(oversized, 0xAB, sizeof(oversized));
+    SendUdp(fuzz, srv, oversized, sizeof(oversized));
+    HelloPacket badProto{};
+    badProto.header = MakeHeader(PacketType::Hello);
+    badProto.header.protocolVersion = 99;
+    badProto.gameVersion = kGameVersionJP;
+    SendUdp(fuzz, srv, &badProto, sizeof(badProto));
+    n = RecvUdp(fuzz, buf, sizeof(buf), 300);
+    Check(n == sizeof(RejectPacket) &&
+          reinterpret_cast<RejectPacket*>(buf)->reason == static_cast<uint8_t>(RejectReason::VersionMismatch),
+        "Server rejects mismatched protocolVersion cleanly");
+    StatePedPacket nanPed{};
+    nanPed.header = MakeHeader(PacketType::StatePed);
+    nanPed.slotId = 0;
+    nanPed.pos.x = std::numeric_limits<float>::quiet_NaN();
+    SendUdp(fuzz, srv, &nanPed, ExpectedStatePedSize(0));
+    uint32_t rng = 0xC0FFEE11u;
+    for (int i = 0; i < 64; ++i) {
+        uint8_t junk[kMaxDatagramBytes];
+        const size_t jlen = 1 + (rng % kMaxDatagramBytes);
+        for (size_t k = 0; k < jlen; ++k) {
+            rng = rng * 1664525u + 1013904223u;
+            junk[k] = static_cast<uint8_t>(rng >> 24);
+        }
+        SendUdp(fuzz, srv, junk, jlen);
+    }
+    closesocket(fuzz);
+
+    // Fill room to 20 total peers (Client 2 already occupies 1 slot -> add 19 more, #21 rejected).
+    std::vector<SOCKET> extra;
+    bool gotOverflowMeta = false;
+    for (int i = 0; i < 19; ++i) {
+        SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        extra.push_back(s);
+        HelloPacket h{};
+        h.header = MakeHeader(PacketType::Hello);
+        h.gameVersion = kGameVersionJP;
+        h.skinId = 7;
+        h.sessionNonce = 0x5000u + static_cast<uint32_t>(i);
+        char nm[24];
+        std::snprintf(nm, sizeof(nm), "Stress%d", i);
+        SanitizeNickname(nm, h.nickname);
+        SendUdp(s, srv, &h, sizeof(h));
+        n = RecvUdp(s, buf, sizeof(buf), 500);
+        if (n < static_cast<int>(sizeof(WelcomePacket)) ||
+            !ValidateHeader(buf, static_cast<size_t>(n), PacketType::Welcome)) {
+            Check(false, "Room fill peer WELCOME");
+            break;
+        }
+        if (i == 18) {
+            // Peer #20 receives Welcome(18) + spillover Meta carrying activeCount == 20.
+            for (int m = 0; m < 4; ++m) {
+                int mn = RecvUdp(s, buf, sizeof(buf), 300);
+                if (mn == sizeof(PeerEventPacket) &&
+                    reinterpret_cast<PeerEventPacket*>(buf)->activeCount == 20) {
+                    gotOverflowMeta = true;
+                    break;
+                }
+            }
+        }
+    }
+    Check(gotOverflowMeta, "20th peer receives spillover Meta with true activeCount=20");
+
+    SOCKET overflow = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    HelloPacket hFull{};
+    hFull.header = MakeHeader(PacketType::Hello);
+    hFull.gameVersion = kGameVersionJP;
+    hFull.skinId = 7;
+    hFull.sessionNonce = 0x9999u;
+    SanitizeNickname("TooMany", hFull.nickname);
+    SendUdp(overflow, srv, &hFull, sizeof(hFull));
+    n = RecvUdp(overflow, buf, sizeof(buf), 500);
+    Check(n == sizeof(RejectPacket) &&
+          reinterpret_cast<RejectPacket*>(buf)->reason == static_cast<uint8_t>(RejectReason::RoomFull),
+        "21st peer rejected with RoomFull after fuzzing");
+    closesocket(overflow);
+    for (SOCKET s : extra) closesocket(s);
 
     closesocket(c1);
     closesocket(c2);

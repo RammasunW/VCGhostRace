@@ -2,29 +2,76 @@
 
 在单人 **GTA: 罪恶都市（Vice City）** 速通竞速中，将对手显示为半透明、纯展示的幽灵，并附带 ASCII 英文昵称标签。
 
-> **当前状态：** Phase 0（日版 JP 地址核验与只读探针）。网络转发、幽灵模型与双语设置窗口将在 Phase 1+ 实现。
+> **当前状态：** Phase 4（日版 JP 2004 发布候选版，协议 v3）。已实现私有 `gta3.img` 人物/武器/载具/车轮渲染、步行与驾驶实时 22 骨骼动作、载具配色、车门/损坏状态、纯视觉车灯与闪烁警灯、电话道具、回放冻结、中英双语界面及加固后的 UDP 转发服务端。国际版 INTL 1.0 支持将在 Phase 5 完成。
 
 [English README](README.md)
 
-## 设计概要
+## 主要特性
 
-- **目标版本：** 优先支持 GTA Vice City 日版 JP（`0x40758BC6`）；国际版 INTL 1.0（`0x504D6947`）将在 Phase 5 支持（不支持跨版本联机，握手阶段拒绝版本不匹配的客户端）。
-- **零速通干扰：** 绝不调用 `CStreaming::RequestModel`，不向 `CWorld`/`CPools` 插入实体，不调用 `CGeneral::GetRandomNumber()`，无碰撞、无音效、无粒子特效、无雷达图标。
-- **资源加载（Phase 2/3）：** Phase 1 先用占位模型，随后升级为私有 `gta3.dir`/`gta3.img` LRU 加载器，完全不触碰 `CStreaming` 与 `CCarCtrl::CarFreqArrays`。
-- **动作同步：** 采用紧凑量化骨骼旋转（每根骨骼 4 B），而非 `CAnimBlend` ID。
-- **载具表现：** 同步配色、转向/轮转、摩托倾角、旋翼、车门/损坏标志，以及纯视觉车灯与闪烁警灯。
-- **双语界面：** English / 简体中文（默认 `Auto` 自动检测 Windows 系统语言）。
-- **服务端：** 使用 C++ 编写的 Windows 自托管控制台转发程序（`server.ini`，默认 UDP `27888`，单端口单房间，1-8/9-15/16+ 人自适应 30/20/15 Hz，默认上限 20 人）。
-- **兼容性：** 兼容 `SpeedrunSilentPatchVC.asi`（SSP）、`zz_VC-LocalUserFiles.asi` 及 `d3d8to9` 封装。
-- **默认热键（支持 `Ctrl+`/`Alt+`/`Shift+` 自定义）：** `F8`（设置/连接面板）、`Ctrl+Shift+G`（幽灵开关）、`Ctrl+Shift+N`（切换昵称穿墙模式）。`F1`–`F3` 保留给回放功能。
+- **零速通干扰：** 绝不调用 `CStreaming::RequestModel`，不向 `CWorld`/`CPools` 插入实体，不调用 `CGeneral::GetRandomNumber()`，无碰撞、无音效、无粒子特效、无雷达图标、无游戏内光晕/点光源池写入（已在实机日志中验证 `CStreamingChk UNCHANGED`）。
+- **私有只读资源缓存：** 通过独立 LRU 缓存从 `models\gta3.img`、`models\generic\wheels.{TXD,DFF}` 和 `data\carcols.dat` 加载人物、武器（含 `cellphone`）和载具（`130–236`），上限 `32` 人物 / `24` 武器 / `24` 载具，每帧最多加载 `1` 项。
+- **实时动作与载具同步：** 紧凑量化 22 骨骼 `HAnim` 动作（覆盖步行、摩托俯仰压弯、车内动作及开车射击），并同步配色、转向/轮转、旋翼/螺旋桨、车门/损坏、缺失保险杠/车门，以及纯视觉车灯和闪烁警灯。
+- **回放冻结：** 播放回放（`F1`–`F3`）时，对手屏幕上的幽灵会固定在回放前的位置，不会跳到回放镜头。
+- **双语界面：** 原生 Win32 设置/连接窗口（`EN` / `简体中文`，`Language=auto` 自动识别系统语言）。
+- **兼容性：** 兼容 `SpeedrunSilentPatchVC.asi`（SSP）、`zz_VC-LocalUserFiles.asi`（全程使用绝对路径）及 `d3d8to9` 封装（通过 `RwD3D8SetRenderState` 使用标准 D3D8 状态）。
 
-## 构建 Phase 0 探针
+## 安装方法（客户端 — 日版 JP 2004）
 
-运行 `build.bat`（需要 Visual Studio C++ x86 构建工具）。输出：`build\VCGhostRaceProbe.asi`。
+1. 将 `VCGhostRace.asi` 与 `VCGhostRace.ini` 放入 GTA Vice City 日版目录（与 `gta-vc.exe` 同级，PE 时间戳 `0x40758BC6`）。
+2. 启动游戏，按 **`F8`** 打开设置/连接窗口。
+3. 设置 ASCII 英文昵称（最多 23 字符），选择内置皮肤（`1–7`、`9–106`、`200–233`），填写服务器 IP 和 UDP 端口（默认 `27888`），点击 **连接**。
+
+## 自托管转发服务端（Windows）
+
+1. 将 `VCGhostRaceServer.exe` 和 `server.ini` 放在房主电脑的同一目录中。
+2. 按需编辑 `server.ini`（`Port`、`MaxPlayers`、`GameVersion=JP`、`TickRateLow/Mid/High`、`TimeoutMs`、`LogLevel`）。
+3. 运行 `VCGhostRaceServer.exe`。
+4. **Windows 防火墙放行（在房主电脑以管理员权限运行一次）：**
+   ```powershell
+   New-NetFirewallRule -DisplayName "VCGhostRace UDP 27888" -Direction Inbound -Action Allow -Protocol UDP -LocalPort 27888
+   ```
+5. **路由器端口映射（公网联机）：** 将外部 **UDP `27888`** 转发到房主电脑的内网 IP（仅需 `UDP`，无需 TCP）。若处于运营商大内网（CGNAT），可改用 Tailscale / ZeroTier / Radmin VPN 等虚拟局域网工具。
+
+> 服务端与所有客户端的协议版本（`3`）与游戏版本（`JP`）必须一致，不匹配会在握手时被拒绝。
+
+## 默认热键（`VCGhostRace.ini`）
+
+`F1`、`F2`、`F3` 已保留给罪恶都市自带回放功能。所有热键均支持 `Ctrl+`、`Alt+`、`Shift+` 组合键：
+
+| 功能 | 默认热键 | 配置项 |
+| --- | --- | --- |
+| 打开 / 关闭设置面板 | `F8` | `TogglePanel` |
+| 开关幽灵显示 | `Ctrl+Shift+G` | `ToggleGhosts` |
+| 切换昵称穿墙模式 | `Ctrl+Shift+N` | `CycleNametags` |
+
+昵称显示模式：`0` = 墙后隐藏，`1` = 100 单位内穿墙显示（默认），`2` = 始终显示。
+
+## 单机自测与多幽灵测试
+
+- **回环自幽灵：** 在 `F8` 面板勾选 **Loopback**（或在 `VCGhostRace.ini` 的 `[Debug]` 中设置 `Loopback=1`），即可看到延迟后的自己。
+- **模拟对手工具（开发构建）：** 启动 `VCGhostRaceServer.exe`，游戏内关闭 Loopback 并连接到 `127.0.0.1:27888`，然后运行：
+  ```powershell
+  build\fake_peer.exe --count 5     # 在你周围生成警车、摩托、行人、直升机、跑车
+  build\fake_peer.exe --count 19    # 压测 20 人满房（自适应 15 Hz）
+  ```
+
+## 构建与打包
+
+需要 Visual Studio C++ 构建工具（x86）：
+
+- 运行 `build.bat` 在 `build\` 中编译全部 5 个目标（`/W4 /WX /O2 /MT`）。
+- 运行 `package_release.bat` 完成构建、`loopback_check.exe` 自测，并生成 `release\VCGhostRace-JP-v0.4.0.zip`。
+
+## 常见问题
+
+- **插件未生效：** 查看 `VCGhostRace.asi` 同级目录下的 `VCGhostRace.log`。Phase 5 之前仅支持日版 JP 2004（`0x40758BC6`）。
+- **朋友连接超时：** 确认 Windows 防火墙和路由器放行的是 **UDP** `27888`（不是 TCP），且未受 CGNAT 限制。
+- **幽灵不透明：** 确认 `VCGhostRace.ini` 中 `DepthPrePass=1` 且 `OpacityPercent` 小于 `100`（默认 `45`）。
+- **看不到昵称：** 按 `Ctrl+Shift+N` 切换昵称模式，并确认 `GhostsEnabled=1`。
 
 ## 文档
 
 - [架构设计](docs/ARCHITECTURE.md)
-- [网络协议规范](docs/PROTOCOL.md)
+- [网络协议规范（v3）](docs/PROTOCOL.md)
 - [JP 已验证地址与兼容性记录](docs/JP_ADDRESSES.md)
 - [后续本地幽灵回放备注（VCTAS 联动）](docs/FUTURE_REPLAY_FORMAT.md)

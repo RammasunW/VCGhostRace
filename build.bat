@@ -17,7 +17,7 @@ if errorlevel 1 (
 pushd "%~dp0"
 if not exist build mkdir build
 
-echo [1/4] Building VCGhostRaceProbe.asi...
+echo [1/5] Building VCGhostRaceProbe.asi...
 cl /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /O2 /MT /LD ^
     client\probe_main.cpp ^
     /Fo:build\probe_main.obj ^
@@ -25,7 +25,7 @@ cl /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /O2 /MT /LD ^
     /OUT:build\VCGhostRaceProbe.asi
 if errorlevel 1 goto fail
 
-echo [2/4] Building VCGhostRaceServer.exe...
+echo [2/5] Building VCGhostRaceServer.exe...
 cl /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /O2 /MT ^
     server\main.cpp ^
     /Fo:build\server_main.obj ^
@@ -34,7 +34,7 @@ cl /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /O2 /MT ^
 if errorlevel 1 goto fail
 copy /y server\server.ini build\server.ini >nul
 
-echo [3/4] Building VCGhostRace.asi...
+echo [3/5] Building VCGhostRace.asi...
 cl /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /O2 /MT /LD ^
     client\dllmain.cpp ^
     client\net_client.cpp ^

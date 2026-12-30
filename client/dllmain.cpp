@@ -172,7 +172,7 @@ void Startup() {
     g_stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     g_hotkeyThread = reinterpret_cast<HANDLE>(_beginthreadex(nullptr, 0, &HotkeyThreadProc, nullptr, 0, nullptr));
     g_initialized.store(true);
-    Log("VCGhostRace Phase 2 initialized cleanly (JP 2004).");
+    Log("VCGhostRace initialized cleanly (JP 2004, proto v3).");
 }
 
 void Shutdown(bool processTerminating) {

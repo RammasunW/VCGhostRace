@@ -170,19 +170,24 @@ void BroadcastPeerEvent(SOCKET sock, const std::vector<PeerSlot>& slots,
 void SendWelcome(SOCKET sock, const std::vector<PeerSlot>& slots,
     const ServerConfig& cfg, const PeerSlot& joined) {
     const uint8_t active = CountActive(slots);
+    const uint8_t tickHz = ComputeTickRate(cfg, active);
     uint8_t buf[vcgr::kMaxDatagramBytes] = {};
     auto* pkt = reinterpret_cast<vcgr::WelcomePacket*>(buf);
     pkt->header = vcgr::MakeHeader(vcgr::PacketType::Welcome);
     pkt->slotId = joined.slotId;
     pkt->maxPlayers = cfg.maxPlayers;
-    pkt->recommendedTickHz = ComputeTickRate(cfg, active);
+    pkt->recommendedTickHz = tickHz;
     pkt->sessionNonce = joined.sessionNonce;
 
     auto* summaries = reinterpret_cast<vcgr::PeerSummary*>(buf + sizeof(vcgr::WelcomePacket));
     uint8_t peerCount = 0;
+    std::vector<const PeerSlot*> overflow;
     for (const PeerSlot& other : slots) {
         if (!other.active || other.slotId == joined.slotId) continue;
-        if (peerCount >= vcgr::kMaxPeersInWelcome) break;
+        if (peerCount >= vcgr::kMaxPeersInWelcome) {
+            overflow.push_back(&other);
+            continue;
+        }
         summaries[peerCount].slotId = other.slotId;
         summaries[peerCount].reserved = 0;
         summaries[peerCount].skinId = other.skinId;
@@ -192,6 +197,20 @@ void SendWelcome(SOCKET sock, const std::vector<PeerSlot>& slots,
     pkt->peerCount = peerCount;
     const size_t totalSize = sizeof(vcgr::WelcomePacket) + peerCount * sizeof(vcgr::PeerSummary);
     SendTo(sock, joined.endpoint, buf, totalSize);
+
+    // Rooms larger than kMaxPeersInWelcome (18) receive remaining peers via immediate Meta events
+    // carrying the true activeCount so client peer lists and counts are exact from frame 1.
+    for (const PeerSlot* other : overflow) {
+        vcgr::PeerEventPacket evt{};
+        evt.header = vcgr::MakeHeader(vcgr::PacketType::PeerEvent);
+        evt.kind = static_cast<uint8_t>(vcgr::PeerEventKind::Meta);
+        evt.slotId = other->slotId;
+        evt.recommendedTickHz = tickHz;
+        evt.activeCount = active;
+        evt.skinId = other->skinId;
+        std::memcpy(evt.nickname, other->nickname, sizeof(evt.nickname));
+        SendTo(sock, joined.endpoint, &evt, sizeof(evt));
+    }
 }
 
 void RelayPacket(SOCKET sock, const std::vector<PeerSlot>& slots, uint8_t senderSlot,
