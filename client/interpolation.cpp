@@ -6,8 +6,22 @@ namespace vcgr {
 
 namespace {
 
+constexpr float kTwoPi = 6.28318530718f;
+constexpr float kPi = 3.14159265359f;
+
+float LerpAngleWrapped(float a, float b, float t) {
+    float diff = b - a;
+    while (diff > kPi) diff -= kTwoPi;
+    while (diff < -kPi) diff += kTwoPi;
+    float res = a + diff * t;
+    while (res < 0.0f) res += kTwoPi;
+    while (res >= kTwoPi) res -= kTwoPi;
+    return res;
+}
+
 void CopyPose(const GhostSample& src, GhostRenderState& dst) {
     dst.pelvisOffset = src.pelvisOffset;
+    dst.driverTorsoQuat = NormalizeQuat(src.driverTorsoQuat);
     const uint8_t n = (src.boneCount <= kMaxBones) ? src.boneCount : 0;
     dst.boneCount = n;
     for (uint8_t i = 0; i < n; ++i)
@@ -34,6 +48,11 @@ bool PeerInterpolator::Evaluate(uint64_t nowMs, GhostRenderState& out) const {
         out.lightSirenFlags = base.lightSirenFlags;
         out.steerAngle = base.steerAngle;
         out.bikeLean = base.bikeLean;
+        out.rotorAngle = base.rotorAngle;
+        for (int wi = 0; wi < 4; ++wi) out.wheelRot[wi] = base.wheelRot[wi];
+        for (int di = 0; di < 6; ++di) out.doorAngles[di] = base.doorAngles[di];
+        out.panelDamageFlags = base.panelDamageFlags;
+        out.missingMask = base.missingMask;
         out.visible = (base.stateFlags & kFlagHiddenMask) == 0;
     };
 
@@ -102,6 +121,11 @@ bool PeerInterpolator::Evaluate(uint64_t nowMs, GhostRenderState& out) const {
             out.rot = SlerpQuat(a.rot, b.rot, t);
             out.steerAngle = a.steerAngle + (b.steerAngle - a.steerAngle) * t;
             out.bikeLean = a.bikeLean + (b.bikeLean - a.bikeLean) * t;
+            out.rotorAngle = LerpAngleWrapped(a.rotorAngle, b.rotorAngle, t);
+            for (int wi = 0; wi < 4; ++wi)
+                out.wheelRot[wi] = LerpAngleWrapped(a.wheelRot[wi], b.wheelRot[wi], t);
+            for (int di = 0; di < 6; ++di)
+                out.doorAngles[di] = a.doorAngles[di] + (b.doorAngles[di] - a.doorAngles[di]) * t;
 
             if (a.boneCount == b.boneCount && b.boneCount > 0 && b.boneCount <= kMaxBones) {
                 out.pelvisOffset = {
@@ -109,12 +133,14 @@ bool PeerInterpolator::Evaluate(uint64_t nowMs, GhostRenderState& out) const {
                     a.pelvisOffset.y + (b.pelvisOffset.y - a.pelvisOffset.y) * t,
                     a.pelvisOffset.z + (b.pelvisOffset.z - a.pelvisOffset.z) * t
                 };
+                out.driverTorsoQuat = SlerpQuat(a.driverTorsoQuat, b.driverTorsoQuat, t);
                 out.boneCount = b.boneCount;
                 for (uint8_t k = 0; k < b.boneCount; ++k) {
                     out.boneQuat[k] = SlerpQuat(a.boneQuat[k], b.boneQuat[k], t);
                 }
             } else {
                 CopyPose(b, out);
+                out.driverTorsoQuat = SlerpQuat(a.driverTorsoQuat, b.driverTorsoQuat, t);
             }
             return true;
         }

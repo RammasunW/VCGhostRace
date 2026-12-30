@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include "../shared/vehicle_catalog.h"
 
 namespace vcgr {
 
@@ -111,6 +112,7 @@ bool GhostRenderer::VerifyRequiredSignatures(const AddrTable& a) const {
         { a.rpClumpDestroy,        8, { 0x53, 0x55, 0x56, 0x8B, 0x74, 0x24, 0x10, 0x57 } },
         { a.rpHAnimFrameGetHierarchy, 8, { 0x8B, 0x44, 0x24, 0x04, 0x8B, 0x0D, 0x90, 0x10 } },
         { a.rpSkinAtomicGetHAnimHierarchy, 8, { 0x8B, 0x44, 0x24, 0x04, 0x8B, 0x0D, 0xBC, 0x70 } },
+        { a.getFrameNodeName,      8, { 0x8B, 0x44, 0x24, 0x04, 0x03, 0x05, 0x70, 0xC4 } },
     };
     for (const Check& c : checks) {
         if (!MatchesBytes(c.addr, c.bytes, c.len))
@@ -340,6 +342,11 @@ void GhostRenderer::SampleLocalPlayer(uint64_t nowMs) {
         // Verified in Phase 0 live test: read world velocity from vehicle, NOT ped!
         const auto* vel   = reinterpret_cast<const Vec3*>(vb + offsets::kPhysicalMoveSpeed);
         const int16_t modelId = *reinterpret_cast<const int16_t*>(vb + offsets::kEntityModelIndex);
+        const uint32_t vehClass = *reinterpret_cast<const uint32_t*>(vb + offsets::kVehClass);
+        const VehicleEntry* vinfo = (modelId >= 130 && modelId <= 236)
+            ? FindVehicleById(static_cast<uint16_t>(modelId))
+            : nullptr;
+
         snap.inVehicle = true;
         snap.modelId = (modelId >= 130 && modelId <= 239) ? static_cast<uint16_t>(modelId) : 0;
         snap.color1 = vb[offsets::kVehPrimaryColor];
@@ -349,6 +356,71 @@ void GhostRenderer::SampleLocalPlayer(uint64_t nowMs) {
             snap.lightSirenFlags |= kVehLightHeadlightsOn;
         if (vb[offsets::kVehSirenOrAlarm] != 0)
             snap.lightSirenFlags |= kVehLightSirenActive;
+
+        if (vehClass == 5u) { // CBike
+            const float wr0 = *reinterpret_cast<const float*>(vb + offsets::kBikeWheelRot);
+            const float wr1 = *reinterpret_cast<const float*>(vb + offsets::kBikeWheelRot + 4);
+            snap.wheelRot[0] = IsFinite(wr0) ? wr0 : 0.0f;
+            snap.wheelRot[1] = IsFinite(wr1) ? wr1 : 0.0f;
+            const float wa = *reinterpret_cast<const float*>(vb + offsets::kBikeWheelAngle);
+            const float lean = *reinterpret_cast<const float*>(vb + offsets::kBikeLeanLRAngle);
+            const float pedLean = *reinterpret_cast<const float*>(vb + offsets::kBikePedLeanLR);
+            snap.steerAngle = IsFinite(wa) ? wa : snap.steerAngle;
+            snap.bikeLean = IsFinite(lean) ? lean : 0.0f;
+            if (IsFinite(pedLean)) {
+                const float half = -pedLean * 0.25f;
+                snap.driverTorsoQuat = NormalizeQuat({ 0.0f, std::sin(half), 0.0f, std::cos(half) });
+                snap.stateFlags |= kFlagHasDriverPose;
+            }
+        } else if (vehClass == 1u) { // CBoat
+            const float pr = *reinterpret_cast<const float*>(vb + offsets::kBoatPropRot);
+            snap.rotorAngle = IsFinite(pr) ? pr : 0.0f;
+        } else if (vehClass == 0u) { // CAutomobile (cars + player-flyable RealHeli)
+            const uint32_t lightBits = *reinterpret_cast<const uint32_t*>(vb + offsets::kAutoLightStatus);
+            if ((lightBits & 0x03u) != 0) snap.lightSirenFlags |= kVehLightFrontLeftBroken;
+            if ((lightBits & 0x0Cu) != 0) snap.lightSirenFlags |= kVehLightFrontRightBroken;
+            if ((lightBits & 0x30u) != 0) snap.lightSirenFlags |= kVehLightRearRightBroken;
+            if ((lightBits & 0xC0u) != 0) snap.lightSirenFlags |= kVehLightRearLeftBroken;
+
+            const uint32_t panelBits = *reinterpret_cast<const uint32_t*>(vb + offsets::kAutoPanelStatus);
+            uint16_t damFlags = 0;
+            uint8_t missMask = 0;
+            for (int pi = 0; pi < 7; ++pi) {
+                const uint32_t st = (panelBits >> (pi * 4)) & 0x0Fu;
+                if (st != 0)
+                    damFlags |= static_cast<uint16_t>(1u << pi);
+                if (pi == 5 && st == 3)
+                    missMask |= (1u << 6); // front bumper missing
+                if (pi == 6 && st == 3)
+                    missMask |= (1u << 7); // rear bumper missing
+            }
+            for (int di = 0; di < 6; ++di) {
+                const uint8_t dst = vb[offsets::kAutoDoorStatus + di];
+                if (dst == 1 || dst == 2)
+                    damFlags |= static_cast<uint16_t>(1u << (8 + di));
+                else if (dst == 3)
+                    missMask |= static_cast<uint8_t>(1u << di);
+
+                const float ang = *reinterpret_cast<const float*>(
+                    vb + offsets::kAutoDoors + di * offsets::kDoorStride + offsets::kDoorAngle);
+                snap.doorAngles[di] = IsFinite(ang) ? std::fabs(ang) : 0.0f;
+            }
+            snap.panelDamageFlags = damFlags;
+            snap.missingMask = missMask;
+
+            for (int wi = 0; wi < 4; ++wi) {
+                const float wr = *reinterpret_cast<const float*>(vb + offsets::kAutoWheelRot + wi * 4);
+                snap.wheelRot[wi] = IsFinite(wr) ? wr : 0.0f;
+            }
+            if (vinfo && vinfo->kind == VehicleKind::RealHeli) {
+                snap.rotorAngle = snap.wheelRot[1];
+            } else {
+                const float halfSteer = -snap.steerAngle * 0.25f;
+                snap.driverTorsoQuat = NormalizeQuat({ 0.0f, 0.0f, std::sin(halfSteer), std::cos(halfSteer) });
+                snap.stateFlags |= kFlagHasDriverPose;
+            }
+        }
+
         snap.pos = *pos;
         snap.vel = IsValidVel(*vel) ? *vel : Vec3{};
         snap.rot = BasisToQuat(*right, *up, *at);
@@ -459,7 +531,7 @@ void GhostRenderer::OnAfterRenderEffects() {
 
         const uint8_t alpha = static_cast<uint8_t>(baseAlpha * nearFade);
         if (alpha > 1) {
-            assets_.RenderGhost(g, alpha, depthPrePass, nowMs);
+            assets_.RenderGhost(g, alpha, depthPrePass, nowMs, camPos);
         }
     }
 }
@@ -520,7 +592,14 @@ void GhostRenderer::OnBeforeDrawFonts2d() {
     for (const GhostRenderState& g : frameGhosts_) {
         if (!g.visible || g.nickname[0] == '\0' || !IsValidPos(g.pos))
             continue;
-        Vec3 head = { g.pos.x, g.pos.y, g.pos.z + (g.inVehicle ? 1.65f : 1.25f) };
+        float zOff = 1.25f;
+        if (g.inVehicle) {
+            const VehicleEntry* vinfo = FindVehicleById(g.modelId);
+            if (vinfo && vinfo->kind == VehicleKind::RealHeli) zOff = 2.15f;
+            else if (vinfo && vinfo->kind == VehicleKind::Bike) zOff = 1.45f;
+            else zOff = 1.65f;
+        }
+        Vec3 head = { g.pos.x, g.pos.y, g.pos.z + zOff };
         const float dist = std::sqrt(DistanceSq(camPos, head));
         if (dist < 1.2f)
             continue;

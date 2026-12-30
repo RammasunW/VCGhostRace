@@ -65,6 +65,7 @@ struct AddrTable {
     DWORD calcScreenCoors;
     DWORD getFrameFromId;
     DWORD findFrameFromNameCB;
+    DWORD getFrameNodeName;
 
     // CFont
     DWORD fontSetDropShadowPos;
@@ -165,6 +166,7 @@ inline constexpr AddrTable kAddrJP = {
     0x00577790u, // CSprite::CalcScreenCoors
     0x005409D0u, // CClumpModelInfo::GetFrameFromId
     0x00540A90u, // CClumpModelInfo::FindFrameFromNameCB
+    0x005804E0u, // GetFrameNodeName (returns inline char* plugin string)
 
     // CFont
     0x00550530u, // SetDropShadowPosition
@@ -250,7 +252,26 @@ namespace offsets {
     inline constexpr uint8_t kVehFlagLightsOn = 0x40;
     inline constexpr size_t kVehHealth = 0x204;         // float
     inline constexpr size_t kVehSirenOrAlarm = 0x245;   // uint8_t
-    inline constexpr size_t kVehClass = 0x29C;          // uint32_t
+    inline constexpr size_t kVehClass = 0x29C;          // uint32_t (0=car, 1=boat, 2=train, 3=heli, 4=plane, 5=bike)
+
+    // CAutomobile offsets (verified against E:\GTAVCjpcopy\gta-vc.exe & re3-miami)
+    inline constexpr size_t kAutoDamage = 0x2A0;        // CDamageManager (0x1C B)
+    inline constexpr size_t kAutoDoorStatus = 0x2A9;    // uint8_t[6]
+    inline constexpr size_t kAutoLightStatus = 0x2B0;   // uint32_t (2 bits/light)
+    inline constexpr size_t kAutoPanelStatus = 0x2B4;   // uint32_t (4 bits/panel)
+    inline constexpr size_t kAutoDoors = 0x2BC;         // CDoor[6], stride 0x24
+    inline constexpr size_t kDoorStride = 0x24;
+    inline constexpr size_t kDoorAngle = 0x0C;          // float
+    inline constexpr size_t kAutoWheelRot = 0x4D0;      // float[4] ([1],[3]=heli top/rear rotor)
+
+    // CBike offsets (verified against E:\GTAVCjpcopy\gta-vc.exe & re3-miami)
+    inline constexpr size_t kBikeWheelRot = 0x410;      // float[2]
+    inline constexpr size_t kBikeWheelAngle = 0x468;    // float
+    inline constexpr size_t kBikeLeanLRAngle = 0x46C;   // float
+    inline constexpr size_t kBikePedLeanLR = 0x478;     // float
+
+    // CBoat offsets (verified against plugin-sdk CBoat.h)
+    inline constexpr size_t kBoatPropRot = 0x2A0;       // float
 
     inline constexpr size_t kMenuActive = 0x38;         // bool
     inline constexpr size_t kStreamingInfoStride = 0x14;

@@ -13,6 +13,7 @@
 #include "../shared/hotkey.h"
 #include "../shared/protocol.h"
 #include "../shared/skin_catalog.h"
+#include "../shared/vehicle_catalog.h"
 #include "../shared/weapon_catalog.h"
 #include "../client/img_archive.h"
 #include "../client/interpolation.h"
@@ -93,6 +94,23 @@ void TestValidationAndNickname() {
         "Cellphone visual ID 37 -> cellphone");
     Check(!IsValidWeaponType(38), "Rejects invalid weaponType 38");
 
+    const VehicleEntry* pcj = FindVehicleById(191);
+    const VehicleEntry* pol = FindVehicleById(156);
+    const VehicleEntry* mav = FindVehicleById(217);
+    const VehicleEntry* spd = FindVehicleById(182);
+    Check(pcj && std::strcmp(pcj->asset, "pcj600") == 0 && pcj->kind == VehicleKind::Bike,
+        "Vehicle catalog pcj600 -> Bike");
+    Check(pol && std::strcmp(pol->asset, "police") == 0 && pol->wheelId == 251 && WheelFrameNameL0(251) != nullptr,
+        "Vehicle catalog police -> Car with wheel_saloon_l0");
+    Check(mav && mav->kind == VehicleKind::RealHeli && mav->wheelId == -1,
+        "Vehicle catalog maverick -> RealHeli without car wheels");
+    Check(spd && spd->kind == VehicleKind::Boat, "Vehicle catalog speeder -> Boat");
+    Check(FindVehicleById(129) == nullptr && FindVehicleById(237) == nullptr,
+        "Vehicle catalog bounds reject 129 and 237");
+    SirenVisualDef siren{};
+    Check(GetVehicleSirenDef(156, siren) && siren.dualBar && !GetVehicleSirenDef(191, siren),
+        "Siren visual def present for police, absent for pcj600");
+
     // 22-bone STATE_PED packet size and validation.
     StatePedPacket ped22{};
     ped22.header = MakeHeader(PacketType::StatePed);
@@ -154,6 +172,16 @@ void TestInterpolationAndReplayFreeze() {
     pi.Push(s3);
     Check(pi.Evaluate(1800, rs) && rs.isFrozenReplay && std::fabs(rs.pos.x - 12.0f) < 0.001f,
         "FLAG_REPLAY freezes ghost with zero extrapolation");
+
+    // Wrapped angle interpolation for wheels & rotors across 2*pi boundary.
+    PeerInterpolator piRot;
+    GhostSample r1{}, r2{};
+    r1.recvTimeMs = 1000; r1.seq = 1; r1.inVehicle = true; r1.rotorAngle = 6.0f; r1.wheelRot[0] = 6.1f;
+    r2.recvTimeMs = 1100; r2.seq = 2; r2.inVehicle = true; r2.rotorAngle = 0.2f; r2.wheelRot[0] = 0.1f;
+    piRot.Push(r1); piRot.Push(r2);
+    GhostRenderState rr{};
+    Check(piRot.Evaluate(1150, rr) && (rr.rotorAngle > 6.2f || rr.rotorAngle < 0.15f),
+        "Wrapped rotor/wheel angle interpolates across 2*pi");
 }
 
 void SendUdp(SOCKET s, const sockaddr_in& to, const void* data, size_t len) {

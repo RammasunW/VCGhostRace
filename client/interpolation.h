@@ -19,6 +19,12 @@ struct GhostSample {
     uint8_t lightSirenFlags = 0;
     float steerAngle = 0.0f;
     float bikeLean = 0.0f;
+    float rotorAngle = 0.0f;
+    float wheelRot[4]{};
+    float doorAngles[6]{};
+    uint16_t panelDamageFlags = 0;
+    uint8_t missingMask = 0;
+    Quat driverTorsoQuat{ 0.0f, 0.0f, 0.0f, 1.0f };
     Vec3 pos{};
     Vec3 vel{};
     Quat rot{ 0.0f, 0.0f, 0.0f, 1.0f };
@@ -43,6 +49,12 @@ struct GhostRenderState {
     uint8_t lightSirenFlags = 0;
     float steerAngle = 0.0f;
     float bikeLean = 0.0f;
+    float rotorAngle = 0.0f;
+    float wheelRot[4]{};
+    float doorAngles[6]{};
+    uint16_t panelDamageFlags = 0;
+    uint8_t missingMask = 0;
+    Quat driverTorsoQuat{ 0.0f, 0.0f, 0.0f, 1.0f };
     Vec3 pos{};
     Quat rot{ 0.0f, 0.0f, 0.0f, 1.0f };
     Vec3 pelvisOffset{};

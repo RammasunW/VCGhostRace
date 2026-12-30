@@ -51,6 +51,35 @@ float UnquantizeSignedRad(int8_t v) {
     return static_cast<float>(v) * 0.01f;
 }
 
+uint8_t QuantizeAngle2Pi(float rad) {
+    if (!IsFinite(rad)) return 0;
+    constexpr float kTwoPi = 6.28318530718f;
+    float a = std::fmod(rad, kTwoPi);
+    if (a < 0.0f) a += kTwoPi;
+    int v = static_cast<int>(std::lround((a / kTwoPi) * 255.0f));
+    if (v < 0) v = 0;
+    if (v > 255) v = 255;
+    return static_cast<uint8_t>(v);
+}
+
+float UnquantizeAngle2Pi(uint8_t v) {
+    constexpr float kTwoPi = 6.28318530718f;
+    return (static_cast<float>(v) / 255.0f) * kTwoPi;
+}
+
+uint8_t QuantizeDoorAngle(float rad) {
+    if (!IsFinite(rad)) return 0;
+    constexpr float kPi = 3.14159265359f;
+    float a = std::fabs(rad);
+    if (a > kPi) a = kPi;
+    return static_cast<uint8_t>(std::lround((a / kPi) * 255.0f));
+}
+
+float UnquantizeDoorAngle(uint8_t v) {
+    constexpr float kPi = 3.14159265359f;
+    return (static_cast<float>(v) / 255.0f) * kPi;
+}
+
 } // namespace
 
 NetClient::NetClient() {
@@ -140,6 +169,12 @@ void NetClient::SubmitLocalSample(const LocalSnapshot& sample) {
         gs.lightSirenFlags = sample.lightSirenFlags;
         gs.steerAngle = sample.steerAngle;
         gs.bikeLean = sample.bikeLean;
+        gs.rotorAngle = sample.rotorAngle;
+        for (int wi = 0; wi < 4; ++wi) gs.wheelRot[wi] = sample.wheelRot[wi];
+        for (int di = 0; di < 6; ++di) gs.doorAngles[di] = sample.doorAngles[di];
+        gs.panelDamageFlags = sample.panelDamageFlags;
+        gs.missingMask = sample.missingMask;
+        gs.driverTorsoQuat = sample.driverTorsoQuat;
         gs.pos = sample.pos;
         gs.vel = sample.vel;
         gs.rot = sample.rot;
@@ -277,6 +312,14 @@ void NetClient::SendOutgoing(SOCKET sock, const sockaddr_in& serverAddr, uint64_
         pkt.quat = PackQuat(local.rot);
         pkt.steerAngle = QuantizeSignedRad(local.steerAngle);
         pkt.bikeLean = QuantizeSignedRad(local.bikeLean);
+        pkt.rotorAngle = QuantizeAngle2Pi(local.rotorAngle);
+        for (int wi = 0; wi < 4; ++wi)
+            pkt.wheelRot[wi] = QuantizeAngle2Pi(local.wheelRot[wi]);
+        for (int di = 0; di < 6; ++di)
+            pkt.doorAngles[di] = QuantizeDoorAngle(local.doorAngles[di]);
+        pkt.reserved = local.missingMask;
+        pkt.panelDamageFlags = local.panelDamageFlags;
+        pkt.driverTorsoQuat = PackQuat(local.driverTorsoQuat);
         sendto(sock, reinterpret_cast<const char*>(&pkt), sizeof(pkt), 0,
             reinterpret_cast<const sockaddr*>(&serverAddr), sizeof(serverAddr));
     } else {
@@ -477,6 +520,14 @@ void NetClient::HandlePacket(const uint8_t* data, size_t len, uint64_t nowMs) {
                 s.lightSirenFlags = p->lightSirenFlags;
                 s.steerAngle = UnquantizeSignedRad(p->steerAngle);
                 s.bikeLean = UnquantizeSignedRad(p->bikeLean);
+                s.rotorAngle = UnquantizeAngle2Pi(p->rotorAngle);
+                for (int wi = 0; wi < 4; ++wi)
+                    s.wheelRot[wi] = UnquantizeAngle2Pi(p->wheelRot[wi]);
+                for (int di = 0; di < 6; ++di)
+                    s.doorAngles[di] = UnquantizeDoorAngle(p->doorAngles[di]);
+                s.missingMask = p->reserved;
+                s.panelDamageFlags = p->panelDamageFlags;
+                s.driverTorsoQuat = UnpackQuat(p->driverTorsoQuat);
                 s.pos = p->pos;
                 s.vel = p->vel;
                 s.rot = UnpackQuat(p->quat);
