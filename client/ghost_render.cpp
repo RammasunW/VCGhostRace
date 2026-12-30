@@ -157,6 +157,24 @@ bool GhostRenderer::Install(const AddrTable* addr, NetClient* net, const ClientC
         WriteProtectedBytes(site1, origRenderEffects_, 5);
         return false;
     }
+
+    // Hook CGame::ShutdownRenderWare so private RW clumps/TXDs are destroyed cleanly before RW teardown.
+    BYTE* site3 = reinterpret_cast<BYTE*>(addr_->callSiteShutdownRw);
+    if (MatchesBytes(addr_->callSiteShutdownRw, addr_->expectedCallShutdownRw, 5)) {
+        std::memcpy(origShutdownRw_, site3, 5);
+        origShutdownRwFn_ = reinterpret_cast<VoidFn>(
+            site3 + 5 + *reinterpret_cast<const int32_t*>(origShutdownRw_ + 1));
+        patchShutdownRw_[0] = 0xE8;
+        const int32_t rel3 = static_cast<int32_t>(
+            reinterpret_cast<uintptr_t>(&ShutdownRwDetour) - reinterpret_cast<uintptr_t>(site3 + 5));
+        std::memcpy(patchShutdownRw_ + 1, &rel3, 4);
+        if (WriteProtectedBytes(site3, patchShutdownRw_, 5)) {
+            shutdownHookInstalled_ = true;
+        }
+    } else if (logFn_) {
+        logFn_("WARNING: ShutdownRenderWare call site bytes differed; skipping shutdown hook.");
+    }
+
     hooksInstalled_ = true;
     return true;
 }
@@ -164,12 +182,19 @@ bool GhostRenderer::Install(const AddrTable* addr, NetClient* net, const ClientC
 void GhostRenderer::Remove(bool destroyRwObjects) {
     if (!hooksInstalled_ || !addr_)
         return;
+    rwShuttingDown_ = true;
     BYTE* site1 = reinterpret_cast<BYTE*>(addr_->callSiteRenderEffects);
     BYTE* site2 = reinterpret_cast<BYTE*>(addr_->callSiteDrawFonts2d);
     if (std::memcmp(site1, patchRenderEffects_, 5) == 0)
         WriteProtectedBytes(site1, origRenderEffects_, 5);
     if (std::memcmp(site2, patchDrawFonts_, 5) == 0)
         WriteProtectedBytes(site2, origDrawFonts_, 5);
+    if (shutdownHookInstalled_) {
+        BYTE* site3 = reinterpret_cast<BYTE*>(addr_->callSiteShutdownRw);
+        if (std::memcmp(site3, patchShutdownRw_, 5) == 0)
+            WriteProtectedBytes(site3, origShutdownRw_, 5);
+        shutdownHookInstalled_ = false;
+    }
     assets_.Shutdown(destroyRwObjects);
     hooksInstalled_ = false;
     g_instance = nullptr;
@@ -208,6 +233,23 @@ void __cdecl GhostRenderer::DrawFonts2dDetour() {
         g_instance->OnBeforeDrawFonts2d();
     if (g_instance && g_instance->origDrawFontsFn_)
         g_instance->origDrawFontsFn_();
+}
+
+void __cdecl GhostRenderer::ShutdownRwDetour() {
+    if (g_instance)
+        g_instance->OnBeforeShutdownRw();
+    if (g_instance && g_instance->origShutdownRwFn_)
+        g_instance->origShutdownRwFn_();
+}
+
+void GhostRenderer::OnBeforeShutdownRw() {
+    if (rwShuttingDown_)
+        return;
+    rwShuttingDown_ = true;
+    frameGhosts_.clear();
+    assets_.Shutdown(true);
+    if (logFn_)
+        logFn_("GhostAssets: released all RW objects cleanly before ShutdownRenderWare.");
 }
 
 void GhostRenderer::SampleLocalPlayer(uint64_t nowMs) {
@@ -368,6 +410,8 @@ void GhostRenderer::SampleLocalPlayer(uint64_t nowMs) {
 }
 
 void GhostRenderer::OnAfterRenderEffects() {
+    if (rwShuttingDown_)
+        return;
     ++frameCount_;
     const uint64_t nowMs = GetTickCount64();
     SampleLocalPlayer(nowMs);
@@ -413,7 +457,7 @@ void GhostRenderer::OnAfterRenderEffects() {
 }
 
 void GhostRenderer::OnBeforeDrawFonts2d() {
-    if (frameGhosts_.empty())
+    if (rwShuttingDown_ || frameGhosts_.empty())
         return;
     const int32_t gameState = *reinterpret_cast<const int32_t*>(addr_->gGameState);
     const uint8_t cutscene = *reinterpret_cast<const uint8_t*>(addr_->cutsceneRunning);

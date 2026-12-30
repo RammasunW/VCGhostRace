@@ -30,6 +30,10 @@ struct AddrTable {
     DWORD targetDrawFonts2d;
     BYTE expectedCallDrawFonts2d[5];
 
+    DWORD callSiteShutdownRw;
+    DWORD targetShutdownRw;
+    BYTE expectedCallShutdownRw[5];
+
     // Globals
     DWORD gGameState;
     DWORD currArea;
@@ -128,6 +132,7 @@ inline constexpr AddrTable kAddrJP = {
     // Hooks
     0x004A596Fu, 0x004A5E30u, { 0xE8, 0xBC, 0x04, 0x00, 0x00 }, // Idle -> RenderEffects
     0x004A5E18u, 0x00550880u, { 0xE8, 0x63, 0xAA, 0x0A, 0x00 }, // Render2dStuff -> CFont::DrawFonts
+    0x004A54AEu, 0x004A4A30u, { 0xE8, 0x7D, 0xF5, 0xFF, 0xFF }, // AppEventHandler -> CGame::ShutdownRenderWare
 
     // Globals
     0x009B2F18u, // gGameState

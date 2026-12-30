@@ -21,9 +21,11 @@ public:
 private:
     static void __cdecl RenderEffectsDetour();
     static void __cdecl DrawFonts2dDetour();
+    static void __cdecl ShutdownRwDetour();
 
     void OnAfterRenderEffects();
     void OnBeforeDrawFonts2d();
+    void OnBeforeShutdownRw();
     void SampleLocalPlayer(uint64_t nowMs);
 
     const AddrTable* addr_ = nullptr;
@@ -35,13 +37,18 @@ private:
     AssetLogFn logFn_ = nullptr;
     bool poseDiagLogged_ = false;
     bool camDiagLogged_ = false;
+    bool rwShuttingDown_ = false;
     bool hooksInstalled_ = false;
     BYTE origRenderEffects_[5] = {};
     BYTE patchRenderEffects_[5] = {};
     BYTE origDrawFonts_[5] = {};
     BYTE patchDrawFonts_[5] = {};
+    BYTE origShutdownRw_[5] = {};
+    BYTE patchShutdownRw_[5] = {};
+    bool shutdownHookInstalled_ = false;
     void(__cdecl* origRenderEffectsFn_)() = nullptr;
     void(__cdecl* origDrawFontsFn_)() = nullptr;
+    void(__cdecl* origShutdownRwFn_)() = nullptr;
 
     LocalSnapshot lastPreReplaySample_{};
     bool hasPreReplaySample_ = false;
