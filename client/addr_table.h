@@ -50,6 +50,8 @@ struct AddrTable {
     DWORD hAnimFrameOffsetPtr;
     DWORD fontDetails;
     DWORD cameraPos;
+    DWORD cameraActiveCam;
+    DWORD cameraCams;
 
     // Engine functions
     DWORD findPlayerPed;
@@ -85,6 +87,8 @@ struct AddrTable {
     DWORD rwStreamFindChunk;
     DWORD rwRenderStateSet;
     DWORD rwRenderStateGet;
+    DWORD rwD3D8SetRenderState;
+    DWORD rwD3D8GetRenderState;
     DWORD rwIm2DRenderLine;
     DWORD rwIm2DRenderPrimitive;
     DWORD rwIm3DTransform;
@@ -145,6 +149,8 @@ inline constexpr AddrTable kAddrJP = {
     0x00941090u, // RpHAnim frame plugin offset (verified from 0x006453B0)
     0x0097C828u, // CFont::Details (aligned base; color starts at +1)
     0x007E16C4u, // TheCamera.m_matrix.pos (JP TheCamera=0x007E1690 + 0x34)
+    0x007E1706u, // TheCamera.m_nActiveCam (+0x76)
+    0x007E1818u, // TheCamera.m_asCams[3] (+0x188, stride 0x1CC, m_vecSource at +0x174)
 
     // Engine functions
     0x004BBA40u, // FindPlayerPed
@@ -180,6 +186,8 @@ inline constexpr AddrTable kAddrJP = {
     0x0064EAF0u, // RwStreamFindChunk (verified from 0x0061E437 & 0x00640AA8)
     0x00648BD0u, // RwRenderStateSet
     0x00648C20u, // RwRenderStateGet
+    0x006572D0u, // RwD3D8SetRenderState
+    0x00657320u, // RwD3D8GetRenderState
     0x00648C30u, // RwIm2DRenderLine
     0x00648C40u, // RwIm2DRenderPrimitive
     0x00659EC0u, // RwIm3DTransform

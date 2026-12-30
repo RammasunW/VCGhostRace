@@ -195,7 +195,9 @@ void Shutdown(bool processTerminating) {
     }
     g_ui.Stop(!processTerminating);
     g_net.Stop(!processTerminating);
-    g_renderer.Remove(!processTerminating);
+    // Always skip RpClumpDestroy/RwTexDictDestroy on DLL_PROCESS_DETACH:
+    // quitting from menu runs CGame::ShutdownRenderWare() before ASI unload.
+    g_renderer.Remove(false);
     Log("VCGhostRace detached cleanly.");
     if (g_logFile != INVALID_HANDLE_VALUE) {
         CloseHandle(g_logFile);

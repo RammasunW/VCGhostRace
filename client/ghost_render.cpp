@@ -78,6 +78,18 @@ float DistanceSq(const Vec3& a, const Vec3& b) {
     return dx * dx + dy * dy + dz * dz;
 }
 
+Vec3 ReadCameraPos(const AddrTable& a) {
+    const uint8_t activeCam = *reinterpret_cast<const uint8_t*>(a.cameraActiveCam);
+    if (activeCam < 3u) {
+        // CCam stride = 0x1CC, m_vecSource = +0x174 (verified against plugin-sdk CCam.h & CCamera.h).
+        const DWORD srcAddr = a.cameraCams + static_cast<DWORD>(activeCam) * 0x1CCu + 0x174u;
+        const Vec3 src = *reinterpret_cast<const Vec3*>(srcAddr);
+        if (IsValidPos(src) && (src.x * src.x + src.y * src.y + src.z * src.z) > 1.0f)
+            return src;
+    }
+    return *reinterpret_cast<const Vec3*>(a.cameraPos);
+}
+
 } // namespace
 
 bool GhostRenderer::VerifyRequiredSignatures(const AddrTable& a) const {
@@ -380,7 +392,7 @@ void GhostRenderer::OnAfterRenderEffects() {
 
     assets_.BeginFrame();
     net_->GetRenderStates(nowMs, frameGhosts_);
-    const Vec3 camPos = *reinterpret_cast<const Vec3*>(addr_->cameraPos);
+    const Vec3 camPos = ReadCameraPos(*addr_);
     const float baseAlpha = static_cast<float>(opacityPercent) * 2.55f;
 
     for (const GhostRenderState& g : frameGhosts_) {
@@ -418,7 +430,7 @@ void GhostRenderer::OnBeforeDrawFonts2d() {
 
     auto calcScreen = reinterpret_cast<CalcScreenCoorsFn>(addr_->calcScreenCoors);
     auto losFn = reinterpret_cast<GetIsLOSClearFn>(addr_->getIsLineOfSightClear);
-    const Vec3 camPos = *reinterpret_cast<const Vec3*>(addr_->cameraPos);
+    const Vec3 camPos = ReadCameraPos(*addr_);
 
     // Save CFont::Details (JP 0x0097C828..0x0097C887).
     BYTE savedDetails[0x60] = {};
@@ -456,7 +468,7 @@ void GhostRenderer::OnBeforeDrawFonts2d() {
     for (const GhostRenderState& g : frameGhosts_) {
         if (!g.visible || g.nickname[0] == '\0' || !IsValidPos(g.pos))
             continue;
-        Vec3 head = { g.pos.x, g.pos.y, g.pos.z + (g.inVehicle ? 1.55f : 1.15f) };
+        Vec3 head = { g.pos.x, g.pos.y, g.pos.z + (g.inVehicle ? 1.65f : 1.25f) };
         const float dist = std::sqrt(DistanceSq(camPos, head));
         if (dist < 1.2f)
             continue;
@@ -466,12 +478,22 @@ void GhostRenderer::OnBeforeDrawFonts2d() {
             const bool bypassWithin100 = (nmMode == NametagMode::BehindWallsWithin100 && dist <= 100.0f);
             if (!bypassWithin100) {
                 LosCacheEntry& entry = losCache_[g.slotId];
-                if (entry.frame == 0 || (frameCount_ - entry.frame) >= 4) {
+                if (entry.frame == 0 || (frameCount_ - entry.frame) >= 2) {
                     entry.frame = frameCount_;
                     entry.clear = losFn(camPos, head, true, false, false, false, false, false, false);
                 }
                 drawTag = entry.clear;
             }
+        }
+        if (!camDiagLogged_ && logFn_) {
+            camDiagLogged_ = true;
+            char buf[200];
+            std::snprintf(buf, sizeof(buf),
+                "NametagDiag: activeCam=%u cam=(%.2f,%.2f,%.2f) head=(%.2f,%.2f,%.2f) dist=%.2f mode=%d draw=%d",
+                *reinterpret_cast<const uint8_t*>(addr_->cameraActiveCam),
+                camPos.x, camPos.y, camPos.z, head.x, head.y, head.z, dist,
+                static_cast<int>(nmMode), drawTag ? 1 : 0);
+            logFn_(buf);
         }
         if (!drawTag)
             continue;
@@ -481,18 +503,18 @@ void GhostRenderer::OnBeforeDrawFonts2d() {
         if (!calcScreen(head, &screen, &sw, &sh, false))
             continue;
 
-        float scale = 0.44f;
-        if (dist > 30.0f) {
-            scale = 0.44f - (dist - 30.0f) * 0.0012f;
-            if (scale < 0.28f) scale = 0.28f;
+        float scale = 0.78f;
+        if (dist > 20.0f) {
+            scale = 0.78f - (dist - 20.0f) * 0.0024f;
+            if (scale < 0.54f) scale = 0.54f;
         }
-        setScale(scale, scale * 2.0f);
+        setScale(scale, scale * 1.95f);
         setColor(g.isFrozenReplay ? &replayCol : &textCol);
 
         unsigned short wname[kNicknameBufSize] = {};
         for (size_t i = 0; i < kMaxNicknameLen && g.nickname[i] != '\0'; ++i)
             wname[i] = static_cast<unsigned char>(g.nickname[i]);
-        printW(screen.x, screen.y - 16.0f, wname);
+        printW(screen.x, screen.y - 26.0f, wname);
     }
 
     std::memcpy(detailsPtr, savedDetails, sizeof(savedDetails));

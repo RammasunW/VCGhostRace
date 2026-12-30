@@ -52,6 +52,16 @@ constexpr size_t kRpMaterialColorOff = 0x04;
 
 using RwRenderStateSetFn = int(__cdecl*)(int, void*);
 using RwRenderStateGetFn = int(__cdecl*)(int, void*);
+using RwD3D8SetRenderStateFn = int(__cdecl*)(uint32_t, uint32_t);
+using RwD3D8GetRenderStateFn = void(__cdecl*)(uint32_t, void*);
+
+// Direct3D8 render state constants (d3d8to9 compatible).
+constexpr uint32_t kD3drsAlphaTestEnable = 15u;
+constexpr uint32_t kD3drsZFunc = 23u;
+constexpr uint32_t kD3drsAlphaRef = 24u;
+constexpr uint32_t kD3drsAlphaBlendEnable = 27u;
+constexpr uint32_t kD3drsColorWriteEnable = 168u;
+constexpr uint32_t kD3dcmpLessEqual = 4u;
 using RwIm3DTransformFn = void*(__cdecl*)(void*, uint32_t, void*, uint32_t);
 using RwIm3DEndFn = int(__cdecl*)();
 using RwIm3DRenderIndexedPrimitiveFn = int(__cdecl*)(int, uint16_t*, int);
@@ -566,6 +576,8 @@ GhostAssets::CachedWeapon* GhostAssets::GetOrLoadWeapon(uint8_t weaponType) {
 void GhostAssets::RenderClumpTranslucent(void* clump, uint8_t alpha, bool depthPrePass) const {
     auto setState = reinterpret_cast<RwRenderStateSetFn>(addr_->rwRenderStateSet);
     auto getState = reinterpret_cast<RwRenderStateGetFn>(addr_->rwRenderStateGet);
+    auto d3dSet = reinterpret_cast<RwD3D8SetRenderStateFn>(addr_->rwD3D8SetRenderState);
+    auto d3dGet = reinterpret_cast<RwD3D8GetRenderStateFn>(addr_->rwD3D8GetRenderState);
     auto clumpRender = reinterpret_cast<RpClumpRenderFn>(addr_->rpClumpRender);
     auto forAllAtomics = reinterpret_cast<RpClumpForAllAtomicsFn>(addr_->rpClumpForAllAtomics);
 
@@ -580,15 +592,27 @@ void GhostAssets::RenderClumpTranslucent(void* clump, uint8_t alpha, bool depthP
     getState(kRwRenderStateDestBlend, &prevDst);
     getState(kRwRenderStateVertexAlphaEnable, &prevVertAlpha);
 
-    setState(kRwRenderStateZTestEnable, reinterpret_cast<void*>(1));
-    setState(kRwRenderStateVertexAlphaEnable, reinterpret_cast<void*>(1));
+    uint32_t prevColorWrite = 0x0Fu;
+    uint32_t prevAlphaTest = 0u;
+    uint32_t prevAlphaRef = 0u;
+    uint32_t prevAlphaBlend = 0u;
+    uint32_t prevZFunc = kD3dcmpLessEqual;
+    d3dGet(kD3drsColorWriteEnable, &prevColorWrite);
+    d3dGet(kD3drsAlphaTestEnable, &prevAlphaTest);
+    d3dGet(kD3drsAlphaRef, &prevAlphaRef);
+    d3dGet(kD3drsAlphaBlendEnable, &prevAlphaBlend);
+    d3dGet(kD3drsZFunc, &prevZFunc);
 
-    // Pass 1: optional depth-only pre-pass (pure RW, d3d8to9-safe) eliminates internal limb seams.
+    setState(kRwRenderStateZTestEnable, reinterpret_cast<void*>(1));
+    d3dSet(kD3drsZFunc, kD3dcmpLessEqual);
+
+    // Pass 1: depth-only pre-pass with COLORWRITEENABLE=0 (zero color pixels can leak
+    // even if RpSkin/RxD3D8 disables alpha blending on opaque-looking materials).
     if (depthPrePass && alpha < 250) {
+        d3dSet(kD3drsColorWriteEnable, 0u);
         setState(kRwRenderStateZWriteEnable, reinterpret_cast<void*>(1));
-        setState(kRwRenderStateSrcBlend, reinterpret_cast<void*>(kRwBlendZero));
-        setState(kRwRenderStateDestBlend, reinterpret_cast<void*>(kRwBlendOne));
         clumpRender(clump);
+        d3dSet(kD3drsColorWriteEnable, prevColorWrite);
     }
 
     // Pass 2: alpha-blended color pass (restores every material & geometry flag afterward).
@@ -596,9 +620,13 @@ void GhostAssets::RenderClumpTranslucent(void* clump, uint8_t alpha, bool depthP
     matCtx.alpha = alpha;
     forAllAtomics(clump, &ApplyAlphaAtomicCB, &matCtx);
 
+    d3dSet(kD3drsAlphaTestEnable, 0u);
+    d3dSet(kD3drsAlphaRef, 0u);
     setState(kRwRenderStateZWriteEnable, reinterpret_cast<void*>(alpha >= 250 ? 1 : 0));
+    setState(kRwRenderStateVertexAlphaEnable, reinterpret_cast<void*>(1));
     setState(kRwRenderStateSrcBlend, reinterpret_cast<void*>(kRwBlendSrcAlpha));
     setState(kRwRenderStateDestBlend, reinterpret_cast<void*>(kRwBlendInvSrcAlpha));
+    d3dSet(kD3drsAlphaBlendEnable, alpha >= 250 ? 0u : 1u);
     clumpRender(clump);
 
     for (const SavedMaterialState& st : matCtx.saved) {
@@ -609,6 +637,11 @@ void GhostAssets::RenderClumpTranslucent(void* clump, uint8_t alpha, bool depthP
         }
     }
 
+    d3dSet(kD3drsColorWriteEnable, prevColorWrite);
+    d3dSet(kD3drsAlphaTestEnable, prevAlphaTest);
+    d3dSet(kD3drsAlphaRef, prevAlphaRef);
+    d3dSet(kD3drsAlphaBlendEnable, prevAlphaBlend);
+    d3dSet(kD3drsZFunc, prevZFunc);
     setState(kRwRenderStateZTestEnable, prevZTest);
     setState(kRwRenderStateZWriteEnable, prevZWrite);
     setState(kRwRenderStateSrcBlend, prevSrc);

@@ -34,6 +34,7 @@ private:
 
     AssetLogFn logFn_ = nullptr;
     bool poseDiagLogged_ = false;
+    bool camDiagLogged_ = false;
     bool hooksInstalled_ = false;
     BYTE origRenderEffects_[5] = {};
     BYTE patchRenderEffects_[5] = {};
