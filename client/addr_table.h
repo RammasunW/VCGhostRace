@@ -48,6 +48,7 @@ struct AddrTable {
     DWORD rwEngineInstance;
     DWORD skinAtomicOffset;
     DWORD fontDetails;
+    DWORD cameraPos;
 
     // Engine functions
     DWORD findPlayerPed;
@@ -137,6 +138,7 @@ inline constexpr AddrTable kAddrJP = {
     0x007840C8u, // RwEngineInstance
     0x007870BCu, // RpSkin atomic plugin offset
     0x0097C828u, // CFont::Details (aligned base; color starts at +1)
+    0x007E16C4u, // TheCamera.m_matrix.pos (JP TheCamera=0x007E1690 + 0x34)
 
     // Engine functions
     0x004BBA40u, // FindPlayerPed

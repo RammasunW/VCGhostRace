@@ -1,0 +1,216 @@
+// VCGhostRace client ASI entry point (Phase 1).
+
+#define WIN32_LEAN_AND_MEAN
+#include <Windows.h>
+#include <process.h>
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+#include "../shared/config_util.h"
+#include "../shared/hotkey.h"
+#include "addr_table.h"
+#include "client_config.h"
+#include "ghost_render.h"
+#include "net_client.h"
+#include "ui_window.h"
+
+namespace {
+
+HMODULE g_selfModule = nullptr;
+std::wstring g_iniPath;
+std::wstring g_logPath;
+HANDLE g_logFile = INVALID_HANDLE_VALUE;
+SRWLOCK g_logLock = SRWLOCK_INIT;
+
+vcgr::ClientConfig g_cfg;
+SRWLOCK g_cfgLock = SRWLOCK_INIT;
+vcgr::NetClient g_net;
+vcgr::GhostRenderer g_renderer;
+vcgr::UiWindow g_ui;
+
+HANDLE g_hotkeyThread = nullptr;
+HANDLE g_stopEvent = nullptr;
+std::atomic<bool> g_initialized{ false };
+
+void Log(const char* text) {
+    if (g_logFile == INVALID_HANDLE_VALUE)
+        return;
+    AcquireSRWLockExclusive(&g_logLock);
+    DWORD written = 0;
+    WriteFile(g_logFile, text, static_cast<DWORD>(std::strlen(text)), &written, nullptr);
+    WriteFile(g_logFile, "\r\n", 2, &written, nullptr);
+    ReleaseSRWLockExclusive(&g_logLock);
+}
+
+void ApplyConfig(const vcgr::ClientConfig& cfg) {
+    AcquireSRWLockExclusive(&g_cfgLock);
+    g_cfg = cfg;
+    ReleaseSRWLockExclusive(&g_cfgLock);
+    g_renderer.SetConfig(cfg);
+    g_net.UpdateIdentity(cfg.nickname, cfg.skinId);
+    g_net.SetLoopback(cfg.loopbackEnabled, cfg.loopbackDelayMs);
+}
+
+void SaveCurrentConfig() {
+    AcquireSRWLockShared(&g_cfgLock);
+    const vcgr::ClientConfig copy = g_cfg;
+    ReleaseSRWLockShared(&g_cfgLock);
+    vcgr::SaveClientConfig(g_iniPath, copy);
+}
+
+bool IsGameOrPanelFocused() {
+    HWND fg = GetForegroundWindow();
+    if (!fg)
+        return false;
+    if (fg == g_ui.GetHwnd())
+        return true;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(fg, &pid);
+    return pid == GetCurrentProcessId();
+}
+
+bool IsTypingInPanelEdit() {
+    if (!g_ui.IsVisible())
+        return false;
+    HWND fg = GetForegroundWindow();
+    if (fg != g_ui.GetHwnd())
+        return false;
+    GUITHREADINFO gti{};
+    gti.cbSize = sizeof(gti);
+    if (!GetGUIThreadInfo(GetWindowThreadProcessId(fg, nullptr), &gti) || !gti.hwndFocus)
+        return false;
+    wchar_t cls[32] = {};
+    if (GetClassNameW(gti.hwndFocus, cls, 32) > 0 && _wcsicmp(cls, L"Edit") == 0)
+        return true;
+    return false;
+}
+
+unsigned __stdcall HotkeyThreadProc(void*) {
+    bool prevPanel = false;
+    bool prevGhosts = false;
+    bool prevNametags = false;
+    while (WaitForSingleObject(g_stopEvent, 25) == WAIT_TIMEOUT) {
+        if (!IsGameOrPanelFocused()) {
+            prevPanel = prevGhosts = prevNametags = false;
+            continue;
+        }
+        AcquireSRWLockShared(&g_cfgLock);
+        const vcgr::HotkeyCombo hkPanel = g_cfg.hkTogglePanel;
+        const vcgr::HotkeyCombo hkGhosts = g_cfg.hkToggleGhosts;
+        const vcgr::HotkeyCombo hkNametags = g_cfg.hkCycleNametags;
+        ReleaseSRWLockShared(&g_cfgLock);
+
+        const bool typing = IsTypingInPanelEdit();
+        const bool curPanel = !typing && vcgr::IsHotkeyPressedNow(hkPanel);
+        const bool curGhosts = !typing && vcgr::IsHotkeyPressedNow(hkGhosts);
+        const bool curNametags = !typing && vcgr::IsHotkeyPressedNow(hkNametags);
+
+        if (curPanel && !prevPanel) {
+            g_ui.ToggleVisible();
+        }
+        if (curGhosts && !prevGhosts) {
+            vcgr::ClientConfig updated{};
+            g_renderer.ToggleGhosts(updated);
+            ApplyConfig(updated);
+            g_ui.SyncFromConfig(updated);
+        }
+        if (curNametags && !prevNametags) {
+            vcgr::ClientConfig updated{};
+            g_renderer.CycleNametagMode(updated);
+            ApplyConfig(updated);
+            g_ui.SyncFromConfig(updated);
+        }
+        prevPanel = curPanel;
+        prevGhosts = curGhosts;
+        prevNametags = curNametags;
+    }
+    return 0;
+}
+
+void Startup() {
+    const std::wstring dir = vcgr::GetModuleDirectoryW(g_selfModule);
+    g_iniPath = vcgr::JoinPathW(dir, L"VCGhostRace.ini");
+    g_logPath = vcgr::JoinPathW(dir, L"VCGhostRace.log");
+    g_logFile = CreateFileW(g_logPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,
+        CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+
+    Log("VCGhostRace Phase 1 starting...");
+    const vcgr::AddrTable* addr = vcgr::DetectGameAddrs();
+    if (!addr) {
+        Log("ERROR: Unsupported GTA Vice City executable (expected JP 0x40758BC6).");
+        return;
+    }
+
+    vcgr::LoadClientConfig(g_iniPath, g_cfg);
+    g_net.SetLoopback(g_cfg.loopbackEnabled, g_cfg.loopbackDelayMs);
+    g_net.UpdateIdentity(g_cfg.nickname, g_cfg.skinId);
+
+    if (!g_renderer.Install(addr, &g_net, g_cfg)) {
+        Log("ERROR: Signature check or hook install failed; plugin disabled.");
+        return;
+    }
+
+    g_net.Start();
+
+    vcgr::UiCallbacks cbs{};
+    cbs.onConfigChanged = [](const vcgr::ClientConfig& updated) { ApplyConfig(updated); };
+    cbs.onSaveConfig = []() { SaveCurrentConfig(); };
+    cbs.onConnect = [](const vcgr::ClientConfig& cfg) {
+        ApplyConfig(cfg);
+        g_net.RequestConnect(cfg.host, cfg.port, cfg.nickname, cfg.skinId);
+    };
+    cbs.onDisconnect = []() { g_net.RequestDisconnect(); };
+    cbs.getNetStatus = []() { return g_net.GetStatus(); };
+
+    if (!g_ui.Start(g_selfModule, g_cfg, std::move(cbs))) {
+        Log("WARNING: Settings window failed to start.");
+    }
+
+    g_stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    g_hotkeyThread = reinterpret_cast<HANDLE>(_beginthreadex(nullptr, 0, &HotkeyThreadProc, nullptr, 0, nullptr));
+    g_initialized.store(true);
+    Log("VCGhostRace Phase 1 initialized cleanly (JP 2004).");
+}
+
+void Shutdown(bool processTerminating) {
+    if (!g_initialized.load())
+        return;
+    g_initialized.store(false);
+    g_net.RequestDisconnect();
+    if (g_stopEvent)
+        SetEvent(g_stopEvent);
+    if (!processTerminating && g_hotkeyThread) {
+        WaitForSingleObject(g_hotkeyThread, 1000);
+    }
+    if (g_hotkeyThread) {
+        CloseHandle(g_hotkeyThread);
+        g_hotkeyThread = nullptr;
+    }
+    if (g_stopEvent) {
+        CloseHandle(g_stopEvent);
+        g_stopEvent = nullptr;
+    }
+    g_ui.Stop(!processTerminating);
+    g_net.Stop(!processTerminating);
+    g_renderer.Remove();
+    Log("VCGhostRace detached cleanly.");
+    if (g_logFile != INVALID_HANDLE_VALUE) {
+        CloseHandle(g_logFile);
+        g_logFile = INVALID_HANDLE_VALUE;
+    }
+}
+
+} // namespace
+
+BOOL WINAPI DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        g_selfModule = module;
+        DisableThreadLibraryCalls(module);
+        Startup();
+    } else if (reason == DLL_PROCESS_DETACH) {
+        Shutdown(reserved != nullptr);
+    }
+    return TRUE;
+}

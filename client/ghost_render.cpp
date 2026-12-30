@@ -1,0 +1,410 @@
+#include "ghost_render.h"
+
+#include <cmath>
+#include <cstring>
+
+namespace vcgr {
+
+namespace {
+
+GhostRenderer* g_instance = nullptr;
+
+struct CRGBA {
+    uint8_t r, g, b, a;
+};
+
+using VoidFn = void(__cdecl*)();
+using FindPlayerPedFn = void*(__cdecl*)();
+using FindPlayerVehicleFn = void*(__cdecl*)();
+using CalcScreenCoorsFn = bool(__cdecl*)(const Vec3&, Vec3*, float*, float*, bool);
+using GetIsLOSClearFn = bool(__cdecl*)(
+    const Vec3&, const Vec3&, bool, bool, bool, bool, bool, bool, bool);
+using FontShortFn = void(__cdecl*)(short);
+using FontFloatFn = void(__cdecl*)(float);
+using FontFloat2Fn = void(__cdecl*)(float, float);
+using FontColorFn = void(__cdecl*)(const CRGBA*);
+using FontPrintFn = void(__cdecl*)(float, float, const unsigned short*);
+
+bool WriteProtectedBytes(BYTE* dst, const BYTE* src, size_t len) {
+    DWORD oldProt = 0;
+    if (!VirtualProtect(dst, len, PAGE_EXECUTE_READWRITE, &oldProt))
+        return false;
+    std::memcpy(dst, src, len);
+    FlushInstructionCache(GetCurrentProcess(), dst, len);
+    DWORD ignored = 0;
+    VirtualProtect(dst, len, oldProt, &ignored);
+    return true;
+}
+
+float DistanceSq(const Vec3& a, const Vec3& b) {
+    const float dx = a.x - b.x;
+    const float dy = a.y - b.y;
+    const float dz = a.z - b.z;
+    return dx * dx + dy * dy + dz * dz;
+}
+
+} // namespace
+
+bool GhostRenderer::VerifyRequiredSignatures(const AddrTable& a) const {
+    struct Check { DWORD addr; size_t len; BYTE bytes[8]; };
+    const Check checks[] = {
+        { a.callSiteRenderEffects, 5, { a.expectedCallRenderEffects[0], a.expectedCallRenderEffects[1], a.expectedCallRenderEffects[2], a.expectedCallRenderEffects[3], a.expectedCallRenderEffects[4] } },
+        { a.callSiteDrawFonts2d,   5, { a.expectedCallDrawFonts2d[0], a.expectedCallDrawFonts2d[1], a.expectedCallDrawFonts2d[2], a.expectedCallDrawFonts2d[3], a.expectedCallDrawFonts2d[4] } },
+        { a.getIsLineOfSightClear, 8, { 0x53, 0x56, 0x57, 0x55, 0x81, 0xEC, 0x60, 0x02 } },
+        { a.calcScreenCoors,       8, { 0x53, 0x56, 0x57, 0xD9, 0x05, 0x3C, 0x55, 0x97 } },
+        { a.fontPrintStringW,      8, { 0x53, 0x83, 0xEC, 0x10, 0x8B, 0x5C, 0x24, 0x20 } },
+        { a.rwRenderStateSet,      8, { 0xA1, 0xC8, 0x40, 0x78, 0x00, 0x83, 0xEC, 0x08 } },
+        { a.rwRenderStateGet,      8, { 0x8B, 0x15, 0xC8, 0x40, 0x78, 0x00, 0xFF, 0x62 } },
+        { a.rwIm3DTransform,       8, { 0x8B, 0x44, 0x24, 0x08, 0x83, 0xEC, 0x08, 0x3D } },
+        { a.rwIm3DEnd,             8, { 0x8B, 0x15, 0x70, 0x73, 0x7F, 0x00, 0x56, 0x8B } },
+        { a.rwIm3DRenderIndexedPrimitive, 8, { 0xA1, 0x70, 0x73, 0x7F, 0x00, 0x8B, 0x0D, 0xC8 } },
+    };
+    for (const Check& c : checks) {
+        if (!MatchesBytes(c.addr, c.bytes, c.len))
+            return false;
+    }
+    return true;
+}
+
+bool GhostRenderer::Install(const AddrTable* addr, NetClient* net, const ClientConfig& initialCfg) {
+    if (hooksInstalled_ || !addr || !net)
+        return false;
+    if (!VerifyRequiredSignatures(*addr))
+        return false;
+
+    addr_ = addr;
+    net_ = net;
+    cfg_ = initialCfg;
+    assets_.Bind(addr);
+    g_instance = this;
+
+    BYTE* site1 = reinterpret_cast<BYTE*>(addr_->callSiteRenderEffects);
+    std::memcpy(origRenderEffects_, site1, 5);
+    origRenderEffectsFn_ = reinterpret_cast<VoidFn>(
+        site1 + 5 + *reinterpret_cast<const int32_t*>(origRenderEffects_ + 1));
+    patchRenderEffects_[0] = 0xE8;
+    const int32_t rel1 = static_cast<int32_t>(
+        reinterpret_cast<uintptr_t>(&RenderEffectsDetour) - reinterpret_cast<uintptr_t>(site1 + 5));
+    std::memcpy(patchRenderEffects_ + 1, &rel1, 4);
+
+    BYTE* site2 = reinterpret_cast<BYTE*>(addr_->callSiteDrawFonts2d);
+    std::memcpy(origDrawFonts_, site2, 5);
+    origDrawFontsFn_ = reinterpret_cast<VoidFn>(
+        site2 + 5 + *reinterpret_cast<const int32_t*>(origDrawFonts_ + 1));
+    patchDrawFonts_[0] = 0xE8;
+    const int32_t rel2 = static_cast<int32_t>(
+        reinterpret_cast<uintptr_t>(&DrawFonts2dDetour) - reinterpret_cast<uintptr_t>(site2 + 5));
+    std::memcpy(patchDrawFonts_ + 1, &rel2, 4);
+
+    if (!WriteProtectedBytes(site1, patchRenderEffects_, 5))
+        return false;
+    if (!WriteProtectedBytes(site2, patchDrawFonts_, 5)) {
+        WriteProtectedBytes(site1, origRenderEffects_, 5);
+        return false;
+    }
+    hooksInstalled_ = true;
+    return true;
+}
+
+void GhostRenderer::Remove() {
+    if (!hooksInstalled_ || !addr_)
+        return;
+    BYTE* site1 = reinterpret_cast<BYTE*>(addr_->callSiteRenderEffects);
+    BYTE* site2 = reinterpret_cast<BYTE*>(addr_->callSiteDrawFonts2d);
+    if (std::memcmp(site1, patchRenderEffects_, 5) == 0)
+        WriteProtectedBytes(site1, origRenderEffects_, 5);
+    if (std::memcmp(site2, patchDrawFonts_, 5) == 0)
+        WriteProtectedBytes(site2, origDrawFonts_, 5);
+    hooksInstalled_ = false;
+    g_instance = nullptr;
+}
+
+void GhostRenderer::SetConfig(const ClientConfig& cfg) {
+    AcquireSRWLockExclusive(&cfgLock_);
+    cfg_ = cfg;
+    ReleaseSRWLockExclusive(&cfgLock_);
+}
+
+void GhostRenderer::CycleNametagMode(ClientConfig& outUpdated) {
+    AcquireSRWLockExclusive(&cfgLock_);
+    const int next = (static_cast<int>(cfg_.nametagMode) + 1) % 3;
+    cfg_.nametagMode = static_cast<NametagMode>(next);
+    outUpdated = cfg_;
+    ReleaseSRWLockExclusive(&cfgLock_);
+}
+
+void GhostRenderer::ToggleGhosts(ClientConfig& outUpdated) {
+    AcquireSRWLockExclusive(&cfgLock_);
+    cfg_.ghostsEnabled = !cfg_.ghostsEnabled;
+    outUpdated = cfg_;
+    ReleaseSRWLockExclusive(&cfgLock_);
+}
+
+void __cdecl GhostRenderer::RenderEffectsDetour() {
+    if (g_instance && g_instance->origRenderEffectsFn_)
+        g_instance->origRenderEffectsFn_();
+    if (g_instance)
+        g_instance->OnAfterRenderEffects();
+}
+
+void __cdecl GhostRenderer::DrawFonts2dDetour() {
+    if (g_instance)
+        g_instance->OnBeforeDrawFonts2d();
+    if (g_instance && g_instance->origDrawFontsFn_)
+        g_instance->origDrawFontsFn_();
+}
+
+void GhostRenderer::SampleLocalPlayer(uint64_t nowMs) {
+    const int32_t gameState = *reinterpret_cast<const int32_t*>(addr_->gGameState);
+    const uint8_t cutscene = *reinterpret_cast<const uint8_t*>(addr_->cutsceneRunning);
+    const uint8_t replayMode = *reinterpret_cast<const uint8_t*>(addr_->replayMode);
+    const uint8_t userPause = *reinterpret_cast<const uint8_t*>(addr_->timerUserPause);
+    const uint8_t codePause = *reinterpret_cast<const uint8_t*>(addr_->timerCodePause);
+    const uint8_t menuActive = *reinterpret_cast<const uint8_t*>(addr_->menuManager + offsets::kMenuActive);
+
+    uint16_t flags = 0;
+    if (gameState != addr_->playingGameState || menuActive != 0)
+        flags |= kFlagInMenu;
+    if (userPause != 0 || codePause != 0)
+        flags |= kFlagPaused;
+    if (cutscene != 0)
+        flags |= kFlagCutscene;
+
+    // Replay playback: freeze outgoing state at last pre-replay spot with vel=0 and kFlagReplay.
+    if (replayMode == 1) {
+        if (hasPreReplaySample_) {
+            LocalSnapshot frozen = lastPreReplaySample_;
+            frozen.sampleTimeMs = nowMs;
+            frozen.vel = { 0.0f, 0.0f, 0.0f };
+            frozen.stateFlags |= kFlagReplay;
+            frozen.stateFlags &= ~static_cast<uint16_t>(kFlagHiddenMask);
+            frozen.stateFlags |= (flags & kFlagHiddenMask);
+            net_->SubmitLocalSample(frozen);
+        } else {
+            LocalSnapshot empty{};
+            empty.valid = false;
+            empty.sampleTimeMs = nowMs;
+            empty.stateFlags = flags | kFlagReplay;
+            net_->SubmitLocalSample(empty);
+        }
+        return;
+    }
+
+    if ((flags & kFlagInMenu) != 0) {
+        LocalSnapshot empty{};
+        empty.valid = false;
+        empty.sampleTimeMs = nowMs;
+        empty.stateFlags = flags;
+        net_->SubmitLocalSample(empty);
+        return;
+    }
+
+    auto findPed = reinterpret_cast<FindPlayerPedFn>(addr_->findPlayerPed);
+    void* ped = findPed();
+    if (!ped)
+        return;
+
+    const auto* pb = reinterpret_cast<const BYTE*>(ped);
+    const uint8_t area = static_cast<uint8_t>(*reinterpret_cast<const int32_t*>(addr_->currArea));
+    const uint8_t wepSlot = pb[offsets::kPedCurrentWeapon];
+    uint8_t wepType = 0;
+    if (wepSlot < 10) {
+        const int32_t wt = *reinterpret_cast<const int32_t*>(
+            pb + offsets::kPedWeapons + wepSlot * offsets::kWeaponStride + offsets::kWeaponType);
+        if (wt >= 0 && wt <= 36)
+            wepType = static_cast<uint8_t>(wt);
+    }
+
+    LocalSnapshot snap{};
+    snap.valid = true;
+    snap.sampleTimeMs = nowMs;
+    snap.stateFlags = flags;
+    snap.currArea = area;
+    snap.weaponType = wepType;
+
+    auto findVeh = reinterpret_cast<FindPlayerVehicleFn>(addr_->findPlayerVehicle);
+    void* veh = findVeh();
+    const bool inVeh = (pb[offsets::kPedInVehicle] != 0) && (veh != nullptr);
+    if (inVeh) {
+        const auto* vb = reinterpret_cast<const BYTE*>(veh);
+        const auto* right = reinterpret_cast<const Vec3*>(vb + 0x04);
+        const auto* up    = reinterpret_cast<const Vec3*>(vb + 0x14);
+        const auto* at    = reinterpret_cast<const Vec3*>(vb + 0x24);
+        const auto* pos   = reinterpret_cast<const Vec3*>(vb + offsets::kEntityMatrixPos);
+        // Verified in Phase 0 live test: read world velocity from vehicle, NOT ped!
+        const auto* vel   = reinterpret_cast<const Vec3*>(vb + offsets::kPhysicalMoveSpeed);
+        const int16_t modelId = *reinterpret_cast<const int16_t*>(vb + offsets::kEntityModelIndex);
+        snap.inVehicle = true;
+        snap.modelId = (modelId >= 130 && modelId <= 239) ? static_cast<uint16_t>(modelId) : 0;
+        snap.color1 = vb[offsets::kVehPrimaryColor];
+        snap.color2 = vb[offsets::kVehSecondaryColor];
+        snap.steerAngle = *reinterpret_cast<const float*>(vb + offsets::kVehSteerAngle);
+        if ((vb[offsets::kVehFlagsByte0] & offsets::kVehFlagLightsOn) != 0)
+            snap.lightSirenFlags |= kVehLightHeadlightsOn;
+        if (vb[offsets::kVehSirenOrAlarm] != 0)
+            snap.lightSirenFlags |= kVehLightSirenActive;
+        snap.pos = *pos;
+        snap.vel = IsValidVel(*vel) ? *vel : Vec3{};
+        snap.rot = BasisToQuat(*right, *up, *at);
+    } else {
+        const auto* right = reinterpret_cast<const Vec3*>(pb + 0x04);
+        const auto* up    = reinterpret_cast<const Vec3*>(pb + 0x14);
+        const auto* at    = reinterpret_cast<const Vec3*>(pb + 0x24);
+        const auto* pos   = reinterpret_cast<const Vec3*>(pb + offsets::kEntityMatrixPos);
+        const auto* vel   = reinterpret_cast<const Vec3*>(pb + offsets::kPhysicalMoveSpeed);
+        snap.inVehicle = false;
+        snap.pos = *pos;
+        snap.vel = IsValidVel(*vel) ? *vel : Vec3{};
+        snap.rot = BasisToQuat(*right, *up, *at);
+    }
+
+    if (IsValidPos(snap.pos)) {
+        lastPreReplaySample_ = snap;
+        hasPreReplaySample_ = true;
+        net_->SubmitLocalSample(snap);
+    }
+}
+
+void GhostRenderer::OnAfterRenderEffects() {
+    ++frameCount_;
+    const uint64_t nowMs = GetTickCount64();
+    SampleLocalPlayer(nowMs);
+
+    const int32_t gameState = *reinterpret_cast<const int32_t*>(addr_->gGameState);
+    const uint8_t cutscene = *reinterpret_cast<const uint8_t*>(addr_->cutsceneRunning);
+    if (gameState != addr_->playingGameState || cutscene != 0) {
+        frameGhosts_.clear();
+        return;
+    }
+
+    AcquireSRWLockShared(&cfgLock_);
+    const bool enabled = cfg_.ghostsEnabled;
+    const int opacityPercent = cfg_.opacityPercent;
+    ReleaseSRWLockShared(&cfgLock_);
+
+    if (!enabled) {
+        frameGhosts_.clear();
+        return;
+    }
+
+    net_->GetRenderStates(nowMs, frameGhosts_);
+    const Vec3 camPos = *reinterpret_cast<const Vec3*>(addr_->cameraPos);
+    const float baseAlpha = static_cast<float>(opacityPercent) * 2.55f;
+
+    for (const GhostRenderState& g : frameGhosts_) {
+        if (!g.visible || !IsValidPos(g.pos))
+            continue;
+        // Smooth near-camera fade (1.0 .. 1.6 m) so ghosts never blind the racer.
+        const float dist = std::sqrt(DistanceSq(camPos, g.pos));
+        float nearFade = 1.0f;
+        if (dist < 1.0f)
+            nearFade = 0.0f;
+        else if (dist < 1.6f)
+            nearFade = (dist - 1.0f) / 0.6f;
+
+        const uint8_t alpha = static_cast<uint8_t>(baseAlpha * nearFade);
+        if (alpha > 1) {
+            assets_.RenderGhost(g, alpha, nowMs);
+        }
+    }
+}
+
+void GhostRenderer::OnBeforeDrawFonts2d() {
+    if (frameGhosts_.empty())
+        return;
+    const int32_t gameState = *reinterpret_cast<const int32_t*>(addr_->gGameState);
+    const uint8_t cutscene = *reinterpret_cast<const uint8_t*>(addr_->cutsceneRunning);
+    const uint8_t menuActive = *reinterpret_cast<const uint8_t*>(addr_->menuManager + offsets::kMenuActive);
+    if (gameState != addr_->playingGameState || cutscene != 0 || menuActive != 0)
+        return;
+
+    AcquireSRWLockShared(&cfgLock_);
+    const bool enabled = cfg_.ghostsEnabled;
+    const NametagMode nmMode = cfg_.nametagMode;
+    ReleaseSRWLockShared(&cfgLock_);
+    if (!enabled)
+        return;
+
+    auto calcScreen = reinterpret_cast<CalcScreenCoorsFn>(addr_->calcScreenCoors);
+    auto losFn = reinterpret_cast<GetIsLOSClearFn>(addr_->getIsLineOfSightClear);
+    const Vec3 camPos = *reinterpret_cast<const Vec3*>(addr_->cameraPos);
+
+    // Save CFont::Details (JP 0x0097C828..0x0097C887).
+    BYTE savedDetails[0x60] = {};
+    void* detailsPtr = reinterpret_cast<void*>(addr_->fontDetails);
+    std::memcpy(savedDetails, detailsPtr, sizeof(savedDetails));
+
+    auto setScale = reinterpret_cast<FontFloat2Fn>(addr_->fontSetScale);
+    auto setColor = reinterpret_cast<FontColorFn>(addr_->fontSetColor);
+    auto setDropColor = reinterpret_cast<FontColorFn>(addr_->fontSetDropColor);
+    auto setDropShadow = reinterpret_cast<FontShortFn>(addr_->fontSetDropShadowPos);
+    auto setFontStyle = reinterpret_cast<FontShortFn>(addr_->fontSetFontStyle);
+    auto setPropOn = reinterpret_cast<VoidFn>(addr_->fontSetPropOn);
+    auto setBgOff = reinterpret_cast<VoidFn>(addr_->fontSetBackgroundOff);
+    auto setJustifyOff = reinterpret_cast<VoidFn>(addr_->fontSetJustifyOff);
+    auto setRightJustifyOff = reinterpret_cast<VoidFn>(addr_->fontSetRightJustifyOff);
+    auto setCentreOn = reinterpret_cast<VoidFn>(addr_->fontSetCentreOn);
+    auto setCentreSize = reinterpret_cast<FontFloatFn>(addr_->fontSetCentreSize);
+    auto setAlphaFade = reinterpret_cast<FontFloatFn>(addr_->fontSetAlphaFade);
+    auto printW = reinterpret_cast<FontPrintFn>(addr_->fontPrintStringW);
+
+    setFontStyle(1);
+    setPropOn();
+    setBgOff();
+    setJustifyOff();
+    setRightJustifyOff();
+    setCentreOn();
+    setCentreSize(640.0f);
+    setAlphaFade(255.0f);
+    setDropShadow(1);
+    const CRGBA shadow{ 0, 0, 0, 220 };
+    setDropColor(&shadow);
+    const CRGBA textCol{ 230, 248, 255, 240 };
+    const CRGBA replayCol{ 200, 220, 255, 210 };
+
+    for (const GhostRenderState& g : frameGhosts_) {
+        if (!g.visible || g.nickname[0] == '\0' || !IsValidPos(g.pos))
+            continue;
+        Vec3 head = { g.pos.x, g.pos.y, g.pos.z + (g.inVehicle ? 1.55f : 1.15f) };
+        const float dist = std::sqrt(DistanceSq(camPos, head));
+        if (dist < 1.2f)
+            continue;
+
+        bool drawTag = true;
+        if (nmMode != NametagMode::AlwaysVisible) {
+            const bool bypassWithin100 = (nmMode == NametagMode::BehindWallsWithin100 && dist <= 100.0f);
+            if (!bypassWithin100) {
+                LosCacheEntry& entry = losCache_[g.slotId];
+                if (entry.frame == 0 || (frameCount_ - entry.frame) >= 4) {
+                    entry.frame = frameCount_;
+                    entry.clear = losFn(camPos, head, true, false, false, false, false, false, false);
+                }
+                drawTag = entry.clear;
+            }
+        }
+        if (!drawTag)
+            continue;
+
+        Vec3 screen{};
+        float sw = 0.0f, sh = 0.0f;
+        if (!calcScreen(head, &screen, &sw, &sh, false))
+            continue;
+
+        float scale = 0.44f;
+        if (dist > 30.0f) {
+            scale = 0.44f - (dist - 30.0f) * 0.0012f;
+            if (scale < 0.28f) scale = 0.28f;
+        }
+        setScale(scale, scale * 2.0f);
+        setColor(g.isFrozenReplay ? &replayCol : &textCol);
+
+        unsigned short wname[kNicknameBufSize] = {};
+        for (size_t i = 0; i < kMaxNicknameLen && g.nickname[i] != '\0'; ++i)
+            wname[i] = static_cast<unsigned char>(g.nickname[i]);
+        printW(screen.x, screen.y - 16.0f, wname);
+    }
+
+    std::memcpy(detailsPtr, savedDetails, sizeof(savedDetails));
+}
+
+} // namespace vcgr

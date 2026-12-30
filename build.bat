@@ -17,14 +17,50 @@ if errorlevel 1 (
 pushd "%~dp0"
 if not exist build mkdir build
 
+echo [1/4] Building VCGhostRaceProbe.asi...
 cl /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /O2 /MT /LD ^
     client\probe_main.cpp ^
     /Fo:build\probe_main.obj ^
     /link /MACHINE:X86 user32.lib ^
     /OUT:build\VCGhostRaceProbe.asi
-if errorlevel 1 (
-    popd
-    exit /b %errorlevel%
-)
-echo Built build\VCGhostRaceProbe.asi successfully.
+if errorlevel 1 goto fail
+
+echo [2/4] Building VCGhostRaceServer.exe...
+cl /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /O2 /MT ^
+    server\main.cpp ^
+    /Fo:build\server_main.obj ^
+    /link /MACHINE:X86 ws2_32.lib ^
+    /OUT:build\VCGhostRaceServer.exe
+if errorlevel 1 goto fail
+copy /y server\server.ini build\server.ini >nul
+
+echo [3/4] Building VCGhostRace.asi...
+cl /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /O2 /MT /LD ^
+    client\dllmain.cpp ^
+    client\net_client.cpp ^
+    client\interpolation.cpp ^
+    client\ghost_assets.cpp ^
+    client\ghost_render.cpp ^
+    client\ui_window.cpp ^
+    /Fo:build\ ^
+    /link /MACHINE:X86 user32.lib gdi32.lib comctl32.lib ws2_32.lib ^
+    /OUT:build\VCGhostRace.asi
+if errorlevel 1 goto fail
+copy /y client\VCGhostRace.ini build\VCGhostRace.ini >nul
+
+echo [4/4] Building loopback_check.exe...
+cl /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /O2 /MT ^
+    tools\loopback_check.cpp ^
+    client\interpolation.cpp ^
+    /Fo:build\ ^
+    /link /MACHINE:X86 ws2_32.lib ^
+    /OUT:build\loopback_check.exe
+if errorlevel 1 goto fail
+
+echo All Phase 1 targets built cleanly in build\.
 popd
+exit /b 0
+
+:fail
+popd
+exit /b 1
