@@ -508,7 +508,8 @@ void GhostRenderer::OnAfterRenderEffects() {
     const int32_t gameState = *reinterpret_cast<const int32_t*>(addr_->gGameState);
     const uint8_t cutscene = *reinterpret_cast<const uint8_t*>(addr_->cutsceneRunning);
     const uint8_t menuActive = *reinterpret_cast<const uint8_t*>(addr_->menuManager + offsets::kMenuActive);
-    if (gameState != addr_->playingGameState || cutscene != 0 || menuActive != 0) {
+    const uint8_t replayMode = *reinterpret_cast<const uint8_t*>(addr_->replayMode);
+    if (gameState != addr_->playingGameState || cutscene != 0 || menuActive != 0 || replayMode == 1) {
         frameGhosts_.clear();
         return;
     }
@@ -552,7 +553,8 @@ void GhostRenderer::OnBeforeDrawFonts2d() {
     const int32_t gameState = *reinterpret_cast<const int32_t*>(addr_->gGameState);
     const uint8_t cutscene = *reinterpret_cast<const uint8_t*>(addr_->cutsceneRunning);
     const uint8_t menuActive = *reinterpret_cast<const uint8_t*>(addr_->menuManager + offsets::kMenuActive);
-    if (gameState != addr_->playingGameState || cutscene != 0 || menuActive != 0)
+    const uint8_t replayMode = *reinterpret_cast<const uint8_t*>(addr_->replayMode);
+    if (gameState != addr_->playingGameState || cutscene != 0 || menuActive != 0 || replayMode == 1)
         return;
 
     AcquireSRWLockShared(&cfgLock_);
