@@ -49,7 +49,7 @@ cl /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /O2 /MT /LD ^
 if errorlevel 1 goto fail
 copy /y client\VCGhostRace.ini build\VCGhostRace.ini >nul
 
-echo [4/4] Building loopback_check.exe...
+echo [4/5] Building loopback_check.exe...
 cl /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /O2 /MT ^
     tools\loopback_check.cpp ^
     client\interpolation.cpp ^
@@ -57,6 +57,14 @@ cl /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /O2 /MT ^
     /Fo:build\ ^
     /link /MACHINE:X86 ws2_32.lib ^
     /OUT:build\loopback_check.exe
+if errorlevel 1 goto fail
+
+echo [5/5] Building fake_peer.exe...
+cl /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /O2 /MT ^
+    tools\fake_peer.cpp ^
+    /Fo:build\fake_peer.obj ^
+    /link /MACHINE:X86 ws2_32.lib ^
+    /OUT:build\fake_peer.exe
 if errorlevel 1 goto fail
 
 echo All targets built cleanly in build\.
