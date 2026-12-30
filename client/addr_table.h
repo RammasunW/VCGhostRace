@@ -82,6 +82,7 @@ struct AddrTable {
     // RenderWare
     DWORD rwStreamOpen;
     DWORD rwStreamClose;
+    DWORD rwStreamFindChunk;
     DWORD rwRenderStateSet;
     DWORD rwRenderStateGet;
     DWORD rwIm2DRenderLine;
@@ -176,6 +177,7 @@ inline constexpr AddrTable kAddrJP = {
     // RenderWare
     0x006449F0u, // RwStreamOpen
     0x00644920u, // RwStreamClose
+    0x0064EAF0u, // RwStreamFindChunk (verified from 0x0061E437 & 0x00640AA8)
     0x00648BD0u, // RwRenderStateSet
     0x00648C20u, // RwRenderStateGet
     0x00648C30u, // RwIm2DRenderLine

@@ -13,6 +13,8 @@ namespace {
 // RenderWare constants verified from plugin-sdk rwplcore.h / rwcore.h / rpworld.h.
 constexpr int kRwStreamMemory = 3;
 constexpr int kRwStreamRead = 1;
+constexpr uint32_t kRwIdClump = 0x10u;
+constexpr uint32_t kRwIdTexDictionary = 0x16u;
 constexpr uint32_t kRpGeometryModulateMaterialColor = 0x40u;
 
 constexpr int kRwRenderStateTextureRaster = 1;
@@ -55,6 +57,7 @@ using RwIm3DEndFn = int(__cdecl*)();
 using RwIm3DRenderIndexedPrimitiveFn = int(__cdecl*)(int, uint16_t*, int);
 using RwStreamOpenFn = void*(__cdecl*)(int, int, const void*);
 using RwStreamCloseFn = int(__cdecl*)(void*, void*);
+using RwStreamFindChunkFn = int(__cdecl*)(void*, uint32_t, uint32_t*, uint32_t*);
 using RwTexDictStreamReadFn = void*(__cdecl*)(void*);
 using RwTexDictDestroyFn = int(__cdecl*)(void*);
 using RwTexDictGetCurrentFn = void*(__cdecl*)();
@@ -354,21 +357,39 @@ bool GhostAssets::LoadTxdAndClump(const char* assetName, void*& outTxd, void*& o
 
     auto streamOpen = reinterpret_cast<RwStreamOpenFn>(addr_->rwStreamOpen);
     auto streamClose = reinterpret_cast<RwStreamCloseFn>(addr_->rwStreamClose);
+    auto findChunk = reinterpret_cast<RwStreamFindChunkFn>(addr_->rwStreamFindChunk);
     auto txdRead = reinterpret_cast<RwTexDictStreamReadFn>(addr_->rwTexDictStreamRead);
     auto txdDestroy = reinterpret_cast<RwTexDictDestroyFn>(addr_->rwTexDictDestroy);
     auto txdGetCur = reinterpret_cast<RwTexDictGetCurrentFn>(addr_->rwTexDictGetCurrent);
     auto txdSetCur = reinterpret_cast<RwTexDictSetCurrentFn>(addr_->rwTexDictSetCurrent);
     auto clumpRead = reinterpret_cast<RpClumpStreamReadFn>(addr_->rpClumpStreamRead);
 
+    auto logFail = [&](const char* stage) {
+        if (logFn_) {
+            char buf[160];
+            std::snprintf(buf, sizeof(buf), "GhostAssets: '%s' failed at %s.", assetName, stage);
+            logFn_(buf);
+        }
+    };
+
     // Load private TXD from memory stream (RwStreamOpen takes RwMemory { start, length }).
     RwMemory txdMem{ txdBytes.data(), static_cast<uint32_t>(txdBytes.size()) };
     void* txdStream = streamOpen(kRwStreamMemory, kRwStreamRead, &txdMem);
-    if (!txdStream)
+    if (!txdStream) {
+        logFail("txdStreamOpen");
         return false;
-    void* txd = txdRead(txdStream);
+    }
+    void* txd = nullptr;
+    if (findChunk(txdStream, kRwIdTexDictionary, nullptr, nullptr)) {
+        txd = txdRead(txdStream);
+    } else {
+        logFail("txdFindChunk(0x16)");
+    }
     streamClose(txdStream, nullptr);
-    if (!txd)
+    if (!txd) {
+        logFail("txdRead");
         return false;
+    }
 
     // Bind private TXD only around RpClumpStreamRead, preserving VC's active TXD.
     void* prevTxd = txdGetCur();
@@ -378,13 +399,20 @@ bool GhostAssets::LoadTxdAndClump(const char* assetName, void*& outTxd, void*& o
     void* dffStream = streamOpen(kRwStreamMemory, kRwStreamRead, &dffMem);
     void* clump = nullptr;
     if (dffStream) {
-        clump = clumpRead(dffStream);
+        if (findChunk(dffStream, kRwIdClump, nullptr, nullptr)) {
+            clump = clumpRead(dffStream);
+        } else {
+            logFail("dffFindChunk(0x10)");
+        }
         streamClose(dffStream, nullptr);
+    } else {
+        logFail("dffStreamOpen");
     }
 
     txdSetCur(prevTxd);
 
     if (!clump) {
+        logFail("clumpRead");
         txdDestroy(txd);
         return false;
     }
