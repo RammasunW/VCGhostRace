@@ -46,6 +46,7 @@ Hooks installed by `zz_VC-LocalUserFiles.asi` on JP (`0x40758BC6`):
 | `gGameState` | `0x009B2F18` | `0x009B5F08` | Playing = `13` (JP), `9` (INTL) |
 | `CGame::currArea` | `0x00975818` | `0x00978810` | `int` |
 | `CCutsceneMgr::ms_running` | `0x00A0DAC2` | `0x00A10AB2` | `bool` |
+| `CReplay::Mode` | `0x00A0DB06` | `0x00A10AF6` | `uint8_t` (`0` = record, `1` = playback) |
 | `FrontEndMenuManager` | `0x00866638` | `0x00869630` | `m_bMenuActive` at `+0x38` (`0x00866670`) |
 | `CTimer::m_snTimeInMilliseconds` | `0x00971B34` | `0x00974B2C` | `uint32_t` |
 | `CTimer::m_UserPause` | `0x00A0DB46` | `0x00A10B36` | `bool` |
@@ -140,10 +141,14 @@ Verified against `E:\plugin-sdk-master\plugin_vc\game_vc` (shared layout across 
 - **`zz_VC-LocalUserFiles.asi` unaffected:** early startup gate, startup save-directory setter, `SetDirMyDocuments`, and both `gta_vc.set` reads succeeded against `E:\GTAVCjpcopy\userfiles\gta_vc.set`.
 - **15/15 live byte signatures passed (`ALL OK`):** including both hook call sites (`0x004A596F` and `0x004A5E18`), confirming no conflict with SSP `1.1.11.13`.
 - Hook installed cleanly at `0x004A596F -> 0x004A5E30` and removed cleanly on detach.
-- Note: the automated smoke launch stopped at the main menu, so in-game `SampleReadOnlyTelemetry()` lines (player/vehicle/LOS/`CalcScreenCoors`) remain to be exercised after entering gameplay (load save or New Game).
-- Temporary `VCGhostRaceProbe.asi` and `VCGhostRaceProbe.log` were removed from `E:\GTAVCjpcopy` after capturing `build\VCGhostRaceProbe-test.log`.
+- **Live gameplay run (verified, `build\VCGhostRaceProbe-gameplay.log`):**
+  - Loaded into gameplay, walked on foot, swapped weapons (`wepType=0, 11, 12, 23, 27`), drove Infernus (`model=141`) and Police (`model=156`, `col=46/1`, `siren` toggled `1`/`0`), and triggered a built-in replay (`Frame=1500..1920`).
+  - `CalcScreenCoors` projected cleanly (`720.0, 484.4` centered on 1440×900), `GetIsLineOfSightClear` returned `1`, `pcjState=0`.
+  - **Key catch #1 (vehicle velocity):** When `inVeh=1`, `ped->m_vecMoveSpeed` (`+0x70`) stores a negative Z value instead of the car's world velocity. Always sample `m_vecMoveSpeed` from `FindPlayerVehicle()` (`+0x70`) while driving.
+  - **Key catch #2 (replay playback):** Playing an F1–F3 replay jumps the player `pos` and swaps `m_pRwObject` (`0x08F4D538 -> 0x08F4DD78 -> ...`). Check `CReplay::Mode == 1` (`0x00A0DB06` JP) and freeze outgoing state at the last pre-replay snapshot with `FLAG_REPLAY`.
+  - `VC-LocalUserFiles.log` remained spotless (`gta_vc.set` read twice + saved once to `E:\GTAVCjpcopy\userfiles\gta_vc.set`), and `SpeedrunSilentPatchVC_crash.log` remained untouched (`2026/12/19`).
+- Temporary `VCGhostRaceProbe.asi` and `VCGhostRaceProbe.log` were removed from `E:\GTAVCjpcopy`.
 
 ## Notes for Phase 2 & 3 Verification
-- Run `VCGhostRaceProbe.asi` once while loaded into gameplay to capture live `pos`, `vel`, `wepType`, `Veh`, `CalcScreenCoors`, `GetIsLineOfSightClear`, and `pcjState` lines.
 - Verify exact `CAutomobile` / `CBike` / `CHeli` rotor & lean offsets and `CEntity::m_pRwObject` `RpHAnim` extraction (`GetAnimHierarchyFromSkinClump`) live in JP.
 - Verify `CStreaming::ms_aInfoForModel` entry stride (`0x14`) and `m_nLoadState` byte (`+0x08`, `m_nFlags` at `+0x09`) for the PCJ600 non-interference regression test.

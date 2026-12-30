@@ -34,6 +34,7 @@ struct AddrTable {
     DWORD gGameState;
     DWORD currArea;
     DWORD cutsceneRunning;
+    DWORD replayMode;
     DWORD menuManager;
     DWORD timerMs;
     DWORD timerUserPause;
@@ -122,6 +123,7 @@ inline constexpr AddrTable kAddrJP = {
     0x009B2F18u, // gGameState
     0x00975818u, // CGame::currArea
     0x00A0DAC2u, // CCutsceneMgr::ms_running
+    0x00A0DB06u, // CReplay::Mode (0 = record, 1 = playback)
     0x00866638u, // FrontEndMenuManager (m_bMenuActive at +0x38)
     0x00971B34u, // CTimer::m_snTimeInMilliseconds
     0x00A0DB46u, // CTimer::m_UserPause

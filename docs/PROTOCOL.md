@@ -26,7 +26,7 @@ The server broadcasts `recommendedTickHz` based on active room size `N`:
 4. **`GOODBYE` (C→S):** `header`, `slotId`, `sessionNonce`.
 5. **`PEER_EVENT` (S→C):** `header`, `eventKind` (`JOIN` / `LEAVE` / `META`), `slotId`, `skinId`, `recommendedTickHz`, `nickname[24]`.
 6. **`STATE_PED` (C→S→Peers, ~120–145 B payload):**
-   - `slotId`, `seq`, `clientTimeMs`, `flags` (`IN_MENU`, `PAUSED`, `CUTSCENE`, `DEAD`, `CROUCHING`, `AIRBORNE`), `currArea`, `skinId`, `weaponType`.
+   - `slotId`, `seq`, `clientTimeMs`, `flags` (`IN_MENU`, `PAUSED`, `CUTSCENE`, `REPLAY`, `DEAD`, `CROUCHING`, `AIRBORNE`), `currArea`, `skinId`, `weaponType`.
    - `pos[3]`, `vel[3]`, `rootQuat` (`uint32_t`, smallest-three quantized).
    - `pelvisOffset[3]` (`int16_t` quantized), `boneCount` (`≤24`), `boneQuat[boneCount]` (`uint32_t` each).
 7. **`STATE_VEHICLE` (C→S→Peers, ~72–98 B payload):**
@@ -34,6 +34,9 @@ The server broadcasts `recommendedTickHz` based on active room size `N`:
    - `modelId` (`130–239`), `pos[3]`, `quat` (`uint32_t`), `vel[3]`, `color1`, `color2`, `steerAngle`, `wheelRot[4]`, `bikeLean`, `rotorAngle`, `doorAngles[6]`, `panelDamageFlags`, `lightSirenFlags` (headlights on/off, damaged light bits, siren active).
    - Optional compact driver torso/head/aim orientation.
 8. **`HEARTBEAT` (C↔S):** Keeps slot alive (default timeout `8000` ms) and carries `recommendedTickHz` + RTT echo timestamp.
+
+- **Replay playback behavior (`FLAG_REPLAY`):** When `CReplay::Mode == 1`, the sender keeps retransmitting its last pre-replay `STATE_PED` or `STATE_VEHICLE` snapshot with `vel = {0, 0, 0}` and `FLAG_REPLAY` set. Receivers hold that ghost frozen in place (no teleport to replay camera, no hiding, no extrapolation) until playback ends — including for peers who join mid-replay.
+- **Vehicle velocity:** When driving, senders populate `vel` from `CVehicle::m_vecMoveSpeed`, not `CPed::m_vecMoveSpeed`.
 
 ## Validation Rules
 

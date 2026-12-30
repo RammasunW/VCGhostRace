@@ -26,7 +26,7 @@ Both hooks are clean 5-byte relative `E8` call-site detours inside JP `Idle()` a
 
 ## Threading Model
 
-- **Main game thread:** Samples local state and updates an immutable snapshot slot; reads interpolated peer states from the double-buffered store and renders ghosts/nametags. Never performs socket I/O or blocking waits.
+- **Main game thread:** Samples local state and updates an immutable snapshot slot (while `CReplay::Mode == 1`, freezes the outgoing snapshot at the last pre-replay pose with `vel = 0` and `FLAG_REPLAY` so opponents stay parked in place on everyone else's screen); reads interpolated peer states from the double-buffered store and renders ghosts/nametags. Never performs socket I/O or blocking waits.
 - **Networking thread (WinSock2 UDP):** Sends outgoing snapshots at the server-recommended adaptive rate (30 / 20 / 15 Hz, or 2 Hz heartbeat when paused/in menu/cutscene), receives incoming datagrams, validates bounds/nonce/seq, and writes into the peer ring buffers.
 
 ## Two-Stage Asset Strategy
