@@ -549,8 +549,18 @@ bool GhostAssets::EnsureWheelsLoaded() {
             const char* target = WheelFrameNameL0(wid);
             if (target && nm == target) {
                 wheelAtomics_[wid] = atomic;
+                // Zero parent frame offsets in wheels.DFF (e.g. wheel_saloon sits at y=-5.25, wheel_sport at y=-6.75).
+                void* p = *reinterpret_cast<void* const*>(static_cast<const BYTE*>(frm) + kRpObjectParentOff);
+                while (p) {
+                    const RwMatrix id = MakeIdentity<RwMatrix>();
+                    std::memcpy(static_cast<BYTE*>(p) + kRwFrameModellingOff, &id, sizeof(RwMatrix));
+                    p = *reinterpret_cast<void* const*>(static_cast<const BYTE*>(p) + kRpObjectParentOff);
+                }
             }
         }
+    }
+    if (void* root = *reinterpret_cast<void* const*>(static_cast<const BYTE*>(wheelsClump_) + kRpObjectParentOff)) {
+        reinterpret_cast<RwFrameUpdateObjectsFn>(addr_->rwFrameUpdateObjects)(root);
     }
     wheelsLoaded_ = !wheelAtomics_.empty();
     if (logFn_) {
@@ -1106,7 +1116,9 @@ void GhostAssets::ApplySeatedDriverPose(CachedPed& ped, VehicleKind kind, const 
     RwMatrix curParent = localSpace ? MakeIdentity<RwMatrix>() : seatWorld;
     const bool isBike = (kind == VehicleKind::Bike);
 
-    // Build Biped-space driving pose deltas (angles in radians, local bone Z pitches forward/back).
+    // Build upright Biped-space driving pose verified against player.dff frame axes.
+    // Vehicle frame: +X right, +Y forward, +Z up.
+    // In Biped local frame: +X runs along bone axis, +Y forward, +Z left/right.
     for (int32_t i = 0; i < hier->numNodes; ++i) {
         const RwHAnimNodeInfo34& ni = hier->pNodeInfo[i];
         if (ni.flags & kHAnimPushParent) {
@@ -1114,54 +1126,77 @@ void GhostAssets::ApplySeatedDriverPose(CachedPed& ped, VehicleKind kind, const 
         }
 
         RwMatrix local = ped.restMatrices[static_cast<size_t>(i)];
-        RwMatrix rot{};
-        bool applyRot = false;
+        const RwV3d savedPos = local.pos;
+        RwMatrix ry{}, rz{}, rot{}, combinedLocal{};
         switch (ni.nodeID) {
-            case 1: // BONE_pelvis: orient torso upright facing vehicle +Y forward
-                // Rest pelvis has R=(0,0,1)=up, U=(1,0,0)=right, A=(0,1,0)=fwd; rotate -90 deg Z on seat.
-                MakeRotZ(-kPi * 0.5f, rot);
-                // Keep seat offset slightly lower so head fits under car roofs
-                local.pos.z += isBike ? -0.02f : -0.10f;
-                applyRot = true;
+            case 0: // BONE_root: clear duplicate rest basis so Pelvis is not rotated twice
+                local = MakeIdentity<RwMatrix>();
+                local.pos = savedPos;
                 break;
-            case 3: // BONE_spine1: slight forward lean on bikes + synced steer/lean twist
+            case 1: // BONE_pelvis: R=+Z (up), U=+Y (forward), A=-X (left), det=+1
+                local = {};
+                local.right = { 0.0f, 0.0f, 1.0f };
+                local.up    = { 0.0f, 1.0f, 0.0f };
+                local.at    = { -1.0f, 0.0f, 0.0f };
+                local.pos   = { 0.0f, 0.0f, isBike ? 0.02f : -0.10f };
+                local.flags = 0x00000003u;
+                break;
+            case 2: // BONE_spine: slight forward lean on bikes (inherited by torso & thighs)
+                MakeRotZ(isBike ? 0.60f : 0.05f, rot);
+                MulMatrix(rot, local, combinedLocal);
+                combinedLocal.pos = savedPos;
+                local = combinedLocal;
+                break;
+            case 3: // BONE_spine1: synced steering twist / bike rider lean
                 if ((ghost.stateFlags & kFlagHasDriverPose) != 0) {
                     QuatToMatrix(ghost.driverTorsoQuat, { 0, 0, 0 }, rot);
-                    applyRot = true;
-                } else if (isBike) {
-                    MakeRotZ(-0.28f, rot);
-                    applyRot = true;
+                    MulMatrix(rot, local, combinedLocal);
+                    combinedLocal.pos = savedPos;
+                    local = combinedLocal;
                 }
                 break;
             case 41: // BONE_l_thigh
-            case 51: // BONE_r_thigh
-                MakeRotZ(isBike ? -1.10f : -1.42f, rot);
-                applyRot = true;
+            case 51: { // BONE_r_thigh
+                const float sgn = (ni.nodeID == 41) ? 1.0f : -1.0f;
+                MakeRotY(sgn * (isBike ? 0.22f : 0.12f), ry);
+                MakeRotZ(isBike ? 1.15f : 1.45f, rz);
+                MulMatrix(ry, rz, rot);
+                MulMatrix(rot, local, combinedLocal);
+                combinedLocal.pos = savedPos;
+                local = combinedLocal;
                 break;
+            }
             case 42: // BONE_l_calf
             case 52: // BONE_r_calf
-                MakeRotZ(isBike ? 1.40f : 1.42f, rot);
-                applyRot = true;
+                MakeRotZ(isBike ? -1.55f : -1.45f, rot);
+                MulMatrix(rot, local, combinedLocal);
+                combinedLocal.pos = savedPos;
+                local = combinedLocal;
                 break;
-            case 22: // BONE_r_upperarm
-            case 32: // BONE_l_upperarm
-                MakeRotZ(isBike ? -0.95f : -0.78f, rot);
-                applyRot = true;
+            case 22: // BONE_r_upperarm (right clavicle is mirrored across Z)
+            case 32: { // BONE_l_upperarm
+                const float sgn = (ni.nodeID == 32) ? 1.0f : -1.0f;
+                MakeRotZ(isBike ? -1.45f : -1.00f, rz);
+                MakeRotY(sgn * (isBike ? 1.25f : 1.35f), ry);
+                MulMatrix(rz, ry, rot);
+                MulMatrix(rot, local, combinedLocal);
+                combinedLocal.pos = savedPos;
+                local = combinedLocal;
                 break;
+            }
             case 23: // BONE_r_forearm
-            case 33: // BONE_l_forearm
-                MakeRotZ(isBike ? -0.35f : -0.55f, rot);
-                applyRot = true;
+            case 33: { // BONE_l_forearm
+                const float sgn = (ni.nodeID == 33) ? 1.0f : -1.0f;
+                MakeRotZ(isBike ? -0.35f : -0.25f, rz);
+                MakeRotY(sgn * (isBike ? 0.05f : 0.10f), ry);
+                MulMatrix(rz, ry, rot);
+                MulMatrix(rot, local, combinedLocal);
+                combinedLocal.pos = savedPos;
+                local = combinedLocal;
                 break;
+            }
             default:
                 break;
-        }
-        if (applyRot) {
-            const RwV3d savedPos = local.pos;
-            RwMatrix rotated{};
-            MulMatrix(rot, local, rotated);
-            rotated.pos = savedPos;
-            local = rotated;
         }
 
         RwMatrix combined{};
