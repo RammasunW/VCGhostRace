@@ -136,7 +136,7 @@ void Startup() {
     g_logFile = CreateFileW(g_logPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,
         CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
 
-    Log("VCGhostRace Phase 1 starting...");
+    Log("VCGhostRace starting...");
     const vcgr::AddrTable* addr = vcgr::DetectGameAddrs();
     if (!addr) {
         Log("ERROR: Unsupported GTA Vice City executable (expected JP 0x40758BC6).");

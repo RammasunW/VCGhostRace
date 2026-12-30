@@ -360,8 +360,8 @@ bool GhostAssets::LoadTxdAndClump(const char* assetName, void*& outTxd, void*& o
     auto txdSetCur = reinterpret_cast<RwTexDictSetCurrentFn>(addr_->rwTexDictSetCurrent);
     auto clumpRead = reinterpret_cast<RpClumpStreamReadFn>(addr_->rpClumpStreamRead);
 
-    // Load private TXD from memory stream.
-    RwStreamMemory txdMem{ 0, static_cast<uint32_t>(txdBytes.size()), txdBytes.data() };
+    // Load private TXD from memory stream (RwStreamOpen takes RwMemory { start, length }).
+    RwMemory txdMem{ txdBytes.data(), static_cast<uint32_t>(txdBytes.size()) };
     void* txdStream = streamOpen(kRwStreamMemory, kRwStreamRead, &txdMem);
     if (!txdStream)
         return false;
@@ -374,7 +374,7 @@ bool GhostAssets::LoadTxdAndClump(const char* assetName, void*& outTxd, void*& o
     void* prevTxd = txdGetCur();
     txdSetCur(txd);
 
-    RwStreamMemory dffMem{ 0, static_cast<uint32_t>(dffBytes.size()), dffBytes.data() };
+    RwMemory dffMem{ dffBytes.data(), static_cast<uint32_t>(dffBytes.size()) };
     void* dffStream = streamOpen(kRwStreamMemory, kRwStreamRead, &dffMem);
     void* clump = nullptr;
     if (dffStream) {

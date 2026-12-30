@@ -45,10 +45,9 @@ private:
         RwV3d at;    uint32_t pad2;
         RwV3d pos;   uint32_t pad3;
     };
-    struct RwStreamMemory {
-        uint32_t position;
-        uint32_t nSize;
-        uint8_t* memBlock;
+    struct RwMemory {
+        uint8_t* start;
+        uint32_t length;
     };
     struct RwHAnimNodeInfo34 {
         int32_t nodeID;
