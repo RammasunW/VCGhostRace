@@ -1,0 +1,250 @@
+#pragma once
+
+#define WIN32_LEAN_AND_MEAN
+#include <Windows.h>
+#include <cstdint>
+#include <cstring>
+
+static_assert(sizeof(void*) == 4, "VCGhostRace client ASI must be built as Win32/x86.");
+
+namespace vcgr {
+
+enum class GameVersion : uint32_t {
+    Unknown = 0,
+    JP = 1,
+    INTL = 2,
+};
+
+struct AddrTable {
+    GameVersion version;
+    DWORD peTimestamp;
+    DWORD sizeOfImage;
+    int32_t playingGameState;
+
+    // Render hook call sites (5-byte relative E8 call instructions)
+    DWORD callSiteRenderEffects;
+    DWORD targetRenderEffects;
+    BYTE expectedCallRenderEffects[5];
+
+    DWORD callSiteDrawFonts2d;
+    DWORD targetDrawFonts2d;
+    BYTE expectedCallDrawFonts2d[5];
+
+    // Globals
+    DWORD gGameState;
+    DWORD currArea;
+    DWORD cutsceneRunning;
+    DWORD menuManager;
+    DWORD timerMs;
+    DWORD timerUserPause;
+    DWORD timerCodePause;
+    DWORD pedPool;
+    DWORD vehiclePool;
+    DWORD players;
+    DWORD playerInFocus;
+    DWORD modelInfoPtrs;
+    DWORD streamingInfo;
+    DWORD rwEngineInstance;
+    DWORD skinAtomicOffset;
+    DWORD fontDetails;
+
+    // Engine functions
+    DWORD findPlayerPed;
+    DWORD findPlayerVehicle;
+    DWORD findPlayerCoors;
+    DWORD getIsLineOfSightClear;
+    DWORD calcScreenCoors;
+    DWORD getFrameFromId;
+    DWORD findFrameFromNameCB;
+
+    // CFont
+    DWORD fontSetDropShadowPos;
+    DWORD fontSetDropColor;
+    DWORD fontSetAlphaFade;
+    DWORD fontSetRightJustifyWrap;
+    DWORD fontSetFontStyle;
+    DWORD fontSetPropOn;
+    DWORD fontSetRightJustifyOff;
+    DWORD fontSetBackgroundOff;
+    DWORD fontSetCentreSize;
+    DWORD fontSetWrapx;
+    DWORD fontSetCentreOff;
+    DWORD fontSetCentreOn;
+    DWORD fontSetJustifyOff;
+    DWORD fontSetColor;
+    DWORD fontSetScale;
+    DWORD fontDrawFonts;
+    DWORD fontPrintStringW;
+
+    // RenderWare
+    DWORD rwStreamOpen;
+    DWORD rwStreamClose;
+    DWORD rwRenderStateSet;
+    DWORD rwRenderStateGet;
+    DWORD rwIm2DRenderLine;
+    DWORD rwIm2DRenderPrimitive;
+    DWORD rwIm3DTransform;
+    DWORD rwIm3DEnd;
+    DWORD rwIm3DRenderIndexedPrimitive;
+    DWORD rwFrameUpdateObjects;
+    DWORD rwFrameGetLTM;
+    DWORD rwMatrixUpdate;
+    DWORD rwMatrixOptimize;
+    DWORD rwTexDictStreamRead;
+    DWORD rwTexDictDestroy;
+    DWORD rwTexDictGetCurrent;
+    DWORD rwTexDictSetCurrent;
+    DWORD rpClumpRender;
+    DWORD rpClumpForAllAtomics;
+    DWORD rpClumpDestroy;
+    DWORD rpClumpStreamRead;
+    DWORD rpGeometryForAllMaterials;
+    DWORD rpHAnimHierarchyGetMatrixArray;
+    DWORD rpHAnimFrameGetHierarchy;
+    DWORD rpHAnimIDGetIndex;
+    DWORD rpHAnimHierarchyUpdateMatrices;
+    DWORD rpSkinAtomicSetHAnimHierarchy;
+    DWORD rpSkinAtomicGetHAnimHierarchy;
+};
+
+// Verified against E:\GTAVCjpcopy\gta-vc.exe (PE ts=0x40758BC6, SizeOfImage=0x00810000).
+inline constexpr AddrTable kAddrJP = {
+    GameVersion::JP,
+    0x40758BC6u,
+    0x00810000u,
+    13,
+
+    // Hooks
+    0x004A596Fu, 0x004A5E30u, { 0xE8, 0xBC, 0x04, 0x00, 0x00 }, // Idle -> RenderEffects
+    0x004A5E18u, 0x00550880u, { 0xE8, 0x63, 0xAA, 0x0A, 0x00 }, // Render2dStuff -> CFont::DrawFonts
+
+    // Globals
+    0x009B2F18u, // gGameState
+    0x00975818u, // CGame::currArea
+    0x00A0DAC2u, // CCutsceneMgr::ms_running
+    0x00866638u, // FrontEndMenuManager (m_bMenuActive at +0x38)
+    0x00971B34u, // CTimer::m_snTimeInMilliseconds
+    0x00A0DB46u, // CTimer::m_UserPause
+    0x00A0DB87u, // CTimer::m_CodePause
+    0x0097C2B4u, // CPools::ms_pPedPool
+    0x00A0CDF4u, // CPools::ms_pVehiclePool
+    0x00947D30u, // CWorld::Players
+    0x00A0DB0Bu, // CWorld::PlayerInFocus
+    0x0092A4D0u, // CModelInfo::ms_modelInfoPtrs
+    0x0094ADD8u, // CStreaming::ms_aInfoForModel
+    0x007840C8u, // RwEngineInstance
+    0x007870BCu, // RpSkin atomic plugin offset
+    0x0097C828u, // CFont::Details (aligned base; color starts at +1)
+
+    // Engine functions
+    0x004BBA40u, // FindPlayerPed
+    0x004BBB00u, // FindPlayerVehicle
+    0x004BBB60u, // FindPlayerCoors
+    0x004D9ED0u, // CWorld::GetIsLineOfSightClear
+    0x00577790u, // CSprite::CalcScreenCoors
+    0x005409D0u, // CClumpModelInfo::GetFrameFromId
+    0x00540A90u, // CClumpModelInfo::FindFrameFromNameCB
+
+    // CFont
+    0x00550530u, // SetDropShadowPosition
+    0x00550540u, // SetDropColor
+    0x005505D0u, // SetAlphaFade
+    0x005505E0u, // SetRightJustifyWrap
+    0x005505F0u, // SetFontStyle
+    0x00550640u, // SetPropOn
+    0x00550660u, // SetRightJustifyOff
+    0x005506F0u, // SetBackgroundOff
+    0x00550710u, // SetCentreSize
+    0x00550720u, // SetWrapx
+    0x00550730u, // SetCentreOff
+    0x00550740u, // SetCentreOn
+    0x00550760u, // SetJustifyOff
+    0x005507A0u, // SetColor
+    0x00550860u, // SetScale
+    0x00550880u, // DrawFonts
+    0x00551600u, // PrintString(float, float, unsigned short*)
+
+    // RenderWare
+    0x006449F0u, // RwStreamOpen
+    0x00644920u, // RwStreamClose
+    0x00648BD0u, // RwRenderStateSet
+    0x00648C20u, // RwRenderStateGet
+    0x00648C30u, // RwIm2DRenderLine
+    0x00648C40u, // RwIm2DRenderPrimitive
+    0x00659EC0u, // RwIm3DTransform
+    0x00659F90u, // RwIm3DEnd
+    0x00659FC0u, // RwIm3DRenderIndexedPrimitive
+    0x00643D30u, // RwFrameUpdateObjects
+    0x00643DB0u, // RwFrameGetLTM
+    0x006427E0u, // RwMatrixUpdate
+    0x00642720u, // RwMatrixOptimize
+    0x0061E420u, // RwTexDictionaryStreamRead
+    0x0064CDC0u, // RwTexDictionaryDestroy
+    0x0064D130u, // RwTexDictionaryGetCurrent
+    0x0064D110u, // RwTexDictionarySetCurrent
+    0x0063FD30u, // RpClumpRender
+    0x0063FD80u, // RpClumpForAllAtomics
+    0x006404B0u, // RpClumpDestroy
+    0x00640A90u, // RpClumpStreamRead
+    0x0064BCC0u, // RpGeometryForAllMaterials
+    0x006453A0u, // RpHAnimHierarchyGetMatrixArray
+    0x006453B0u, // RpHAnimFrameGetHierarchy
+    0x006453C0u, // RpHAnimIDGetIndex
+    0x006453F0u, // RpHAnimHierarchyUpdateMatrices
+    0x00648960u, // RpSkinAtomicSetHAnimHierarchy
+    0x00648980u, // RpSkinAtomicGetHAnimHierarchy
+};
+
+// Shared entity offsets across JP and INTL 1.0 (verified against plugin-sdk plugin_vc).
+namespace offsets {
+    inline constexpr size_t kEntityMatrixPos = 0x34;
+    inline constexpr size_t kEntityRwObject = 0x4C;
+    inline constexpr size_t kEntityModelIndex = 0x5C; // int16_t
+    inline constexpr size_t kEntityAreaCode = 0x5F;   // uint8_t
+
+    inline constexpr size_t kPhysicalMoveSpeed = 0x70;
+    inline constexpr size_t kPhysicalTurnSpeed = 0x7C;
+
+    inline constexpr size_t kPedVehicle = 0x3A8;
+    inline constexpr size_t kPedInVehicle = 0x3AC;     // bool
+    inline constexpr size_t kPedWeapons = 0x408;       // CWeapon[10], stride 0x18
+    inline constexpr size_t kWeaponStride = 0x18;
+    inline constexpr size_t kWeaponType = 0x00;        // int32_t
+    inline constexpr size_t kPedCurrentWeapon = 0x504; // uint8_t
+
+    inline constexpr size_t kVehPrimaryColor = 0x1A0;   // uint8_t
+    inline constexpr size_t kVehSecondaryColor = 0x1A1; // uint8_t
+    inline constexpr size_t kVehDriver = 0x1A8;
+    inline constexpr size_t kVehSteerAngle = 0x1EC;     // float
+    inline constexpr size_t kVehFlagsByte0 = 0x1F9;     // bLightsOn = bit 6 (0x40)
+    inline constexpr uint8_t kVehFlagLightsOn = 0x40;
+    inline constexpr size_t kVehHealth = 0x204;         // float
+    inline constexpr size_t kVehSirenOrAlarm = 0x245;   // uint8_t
+    inline constexpr size_t kVehClass = 0x29C;          // uint32_t
+
+    inline constexpr size_t kMenuActive = 0x38;         // bool
+    inline constexpr size_t kStreamingInfoStride = 0x14;
+    inline constexpr size_t kStreamingInfoLoadState = 0x08;
+    inline constexpr size_t kStreamingInfoFlags = 0x09;
+}
+
+inline const AddrTable* DetectGameAddrs() {
+    const auto* base = reinterpret_cast<const BYTE*>(0x00400000u);
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew <= 0 || dos->e_lfanew > 0x1000)
+        return nullptr;
+    const auto* pe = reinterpret_cast<const IMAGE_NT_HEADERS32*>(base + dos->e_lfanew);
+    if (pe->Signature != IMAGE_NT_SIGNATURE || pe->FileHeader.Machine != IMAGE_FILE_MACHINE_I386)
+        return nullptr;
+    if (pe->FileHeader.TimeDateStamp == kAddrJP.peTimestamp &&
+        pe->OptionalHeader.SizeOfImage == kAddrJP.sizeOfImage) {
+        return &kAddrJP;
+    }
+    return nullptr;
+}
+
+inline bool MatchesBytes(DWORD addr, const BYTE* expected, size_t count) {
+    return std::memcmp(reinterpret_cast<const void*>(addr), expected, count) == 0;
+}
+
+} // namespace vcgr

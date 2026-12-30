@@ -1,0 +1,11 @@
+build/
+Release/
+*.obj
+*.exp
+*.lib
+*.pdb
+*.ilk
+*.log
+*.user
+*.suo
+.vs/
