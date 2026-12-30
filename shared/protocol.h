@@ -7,7 +7,7 @@
 namespace vcgr {
 
 inline constexpr uint32_t kProtocolMagic = 0x52474356u; // "VCGR"
-inline constexpr uint16_t kProtocolVersion = 2u;
+inline constexpr uint16_t kProtocolVersion = 3u;
 inline constexpr size_t kMaxDatagramBytes = 512u;
 inline constexpr size_t kMaxNicknameLen = 23u;
 inline constexpr size_t kNicknameBufSize = 24u;
@@ -203,9 +203,12 @@ struct StateVehiclePacket {
     uint8_t rotorAngle;      // quantized: [0, 2pi) -> [0, 255]
     uint8_t wheelRot[4];     // quantized: [0, 2pi) -> [0, 255]
     uint8_t doorAngles[6];   // quantized: [0, pi] -> [0, 255]
-    uint8_t reserved;
+    uint8_t reserved;        // missingMask: bits 0..5 doors, bit 6/7 front/rear bumper
     uint16_t panelDamageFlags;
     uint32_t driverTorsoQuat;
+    uint8_t boneCount;       // 0..kMaxBones (22 = full live driver HAnim pose)
+    int16_t pelvisOffset[3]; // quantized: value * 1000.0f (millimeters)
+    uint32_t boneQuat[kMaxBones];
 };
 
 struct HeartbeatPacket {
@@ -442,6 +445,13 @@ inline size_t ExpectedStatePedSize(uint8_t boneCount) {
     return fixedPrefix + static_cast<size_t>(boneCount) * sizeof(uint32_t);
 }
 
+inline size_t ExpectedStateVehicleSize(uint8_t boneCount) {
+    if (boneCount > kMaxBones)
+        return 0;
+    const size_t fixedPrefix = offsetof(StateVehiclePacket, boneQuat);
+    return fixedPrefix + static_cast<size_t>(boneCount) * sizeof(uint32_t);
+}
+
 inline bool ValidateHeader(const void* data, size_t len, PacketType expectedType) {
     if (len < sizeof(PacketHeader) || len > kMaxDatagramBytes)
         return false;
@@ -466,7 +476,11 @@ inline bool ValidateStatePed(const StatePedPacket& p, size_t len) {
 }
 
 inline bool ValidateStateVehicle(const StateVehiclePacket& p, size_t len) {
-    if (len != sizeof(StateVehiclePacket))
+    if (len < offsetof(StateVehiclePacket, boneQuat) || len > sizeof(StateVehiclePacket))
+        return false;
+    if (p.boneCount > kMaxBones)
+        return false;
+    if (len != ExpectedStateVehicleSize(p.boneCount))
         return false;
     if (!IsValidVehicleModel(p.modelId))
         return false;

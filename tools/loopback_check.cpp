@@ -74,10 +74,11 @@ void TestValidationAndNickname() {
     StateVehiclePacket v{};
     v.header = MakeHeader(PacketType::StateVehicle);
     v.modelId = 191; // pcj600
+    v.boneCount = static_cast<uint8_t>(kCoreBoneCount);
     v.pos = { -300.0f, -500.0f, 12.0f };
-    Check(ValidateStateVehicle(v, sizeof(v)), "Valid STATE_VEHICLE (pcj600)");
+    Check(ValidateStateVehicle(v, ExpectedStateVehicleSize(v.boneCount)), "Valid 22-bone STATE_VEHICLE (pcj600)");
     v.modelId = 8; // invalid ped/missing model
-    Check(!ValidateStateVehicle(v, sizeof(v)), "Rejects invalid vehicle modelId");
+    Check(!ValidateStateVehicle(v, ExpectedStateVehicleSize(v.boneCount)), "Rejects invalid vehicle modelId");
 
     Check(FindSkinById(0) == nullptr, "Skin catalog excludes raw ID 0");
     Check(FindSkinById(8) == nullptr, "Skin catalog excludes gap ID 8");
@@ -294,7 +295,7 @@ void TestLiveServerRelay() {
           gotPed->weaponType == 17 && gotPed->sessionNonce == 0,
         "Server relays 22-bone STATE_PED with weapon and stripped nonce");
 
-    // Client 1 sends STATE_VEHICLE; Client 2 receives it with sessionNonce stripped to 0.
+    // Client 1 sends 22-bone STATE_VEHICLE; Client 2 receives it with sessionNonce stripped to 0.
     StateVehiclePacket sv{};
     sv.header = MakeHeader(PacketType::StateVehicle);
     sv.slotId = slot1;
@@ -306,13 +307,17 @@ void TestLiveServerRelay() {
     sv.pos = { -190.0f, -470.0f, 10.7f };
     sv.vel = { 0.2f, 0.1f, 0.0f };
     sv.quat = PackQuat({ 0, 0, 0, 1 });
-    SendUdp(c1, srv, &sv, sizeof(sv));
+    sv.boneCount = static_cast<uint8_t>(kCoreBoneCount);
+    for (size_t i = 0; i < kCoreBoneCount; ++i)
+        sv.boneQuat[i] = PackQuat({ 0, 0, 0, 1 });
+    const size_t vehLen = ExpectedStateVehicleSize(sv.boneCount);
+    SendUdp(c1, srv, &sv, vehLen);
     n = RecvUdp(c2, buf, sizeof(buf), 500);
     auto* gotVeh = reinterpret_cast<StateVehiclePacket*>(buf);
-    Check(n == sizeof(StateVehiclePacket) && gotVeh->modelId == 156 &&
-          gotVeh->sessionNonce == 0 &&
+    Check(n == static_cast<int>(vehLen) && gotVeh->modelId == 156 &&
+          gotVeh->boneCount == kCoreBoneCount && gotVeh->sessionNonce == 0 &&
           (gotVeh->lightSirenFlags & kVehLightSirenActive) != 0,
-        "Server relays STATE_VEHICLE with siren flag and stripped nonce");
+        "Server relays 22-bone STATE_VEHICLE with siren flag and stripped nonce");
 
     // Client 1 sends GOODBYE; Client 2 receives LEAVE.
     GoodbyePacket bye{};

@@ -330,6 +330,53 @@ void GhostRenderer::SampleLocalPlayer(uint64_t nowMs) {
     snap.currArea = area;
     snap.weaponType = wepType;
 
+    auto samplePedBones = [&](void* pedPtr, LocalSnapshot& dst) {
+        const auto* pedBytes = reinterpret_cast<const BYTE*>(pedPtr);
+        void* clump = *reinterpret_cast<void* const*>(pedBytes + offsets::kEntityRwObject);
+        if (!clump)
+            return;
+        GetSkinHierCtx hctx{ reinterpret_cast<RpSkinAtomicGetHierFn>(addr_->rpSkinAtomicGetHAnimHierarchy), nullptr };
+        reinterpret_cast<RpClumpForAllAtomicsFn>(addr_->rpClumpForAllAtomics)(clump, &GetSkinHierCB, &hctx);
+        RwHAnimHierarchyRead* hier = hctx.out;
+        if (!hier || !hier->currentAnim || hier->numNodes <= 0 || hier->numNodes > 64)
+            return;
+        const int32_t kfSize = *reinterpret_cast<const int32_t*>(hier->currentAnim + 0x24);
+        if (kfSize < 0x24 || kfSize > 0x80)
+            return;
+        const uint8_t* frames = hier->currentAnim + 0x48;
+        auto idToIdx = reinterpret_cast<RpHAnimIDGetIndexFn>(addr_->rpHAnimIDGetIndex);
+        dst.boneCount = static_cast<uint8_t>(kCoreBoneCount);
+        for (size_t i = 0; i < kCoreBoneCount; ++i) {
+            const int32_t idx = idToIdx(hier, kCoreBoneTags[i]);
+            if (idx >= 0 && idx < hier->numNodes) {
+                const uint8_t* kf = frames + static_cast<size_t>(idx) * static_cast<size_t>(kfSize);
+                Quat q{};
+                std::memcpy(&q, kf + 0x08, sizeof(Quat));
+                dst.boneQuat[i] = NormalizeQuat(q);
+                if (kCoreBoneTags[i] == 1) { // BONE_pelvis
+                    Vec3 t{};
+                    std::memcpy(&t, kf + 0x18, sizeof(Vec3));
+                    if (IsFiniteVec3(t) && std::fabs(t.x) < 10.0f &&
+                        std::fabs(t.y) < 10.0f && std::fabs(t.z) < 10.0f) {
+                        dst.pelvisOffset = t;
+                    }
+                }
+            } else {
+                dst.boneQuat[i] = { 0.0f, 0.0f, 0.0f, 1.0f };
+            }
+        }
+        if (!poseDiagLogged_ && logFn_) {
+            poseDiagLogged_ = true;
+            char buf[200];
+            std::snprintf(buf, sizeof(buf),
+                "PoseSample: hier=%p flags=0x%X nodes=%d kfSize=%d pelvis=(%.3f,%.3f,%.3f) headQ=(%.2f,%.2f,%.2f,%.2f)",
+                hier, hier->flags, hier->numNodes, kfSize,
+                dst.pelvisOffset.x, dst.pelvisOffset.y, dst.pelvisOffset.z,
+                dst.boneQuat[5].x, dst.boneQuat[5].y, dst.boneQuat[5].z, dst.boneQuat[5].w);
+            logFn_(buf);
+        }
+    };
+
     auto findVeh = reinterpret_cast<FindPlayerVehicleFn>(addr_->findPlayerVehicle);
     void* veh = findVeh();
     const bool inVeh = (pb[offsets::kPedInVehicle] != 0) && (veh != nullptr);
@@ -421,6 +468,10 @@ void GhostRenderer::SampleLocalPlayer(uint64_t nowMs) {
             }
         }
 
+        if (!vinfo || !vinfo->hideDriver) {
+            samplePedBones(ped, snap);
+        }
+
         snap.pos = *pos;
         snap.vel = IsValidVel(*vel) ? *vel : Vec3{};
         snap.rot = BasisToQuat(*right, *up, *at);
@@ -434,52 +485,7 @@ void GhostRenderer::SampleLocalPlayer(uint64_t nowMs) {
         snap.pos = *pos;
         snap.vel = IsValidVel(*vel) ? *vel : Vec3{};
         snap.rot = BasisToQuat(*right, *up, *at);
-
-        // Read-only extraction of sender's 22 core HAnim bone quaternions from RW 3.4 currentAnim.
-        void* clump = *reinterpret_cast<void* const*>(pb + offsets::kEntityRwObject);
-        if (clump) {
-            GetSkinHierCtx hctx{ reinterpret_cast<RpSkinAtomicGetHierFn>(addr_->rpSkinAtomicGetHAnimHierarchy), nullptr };
-            reinterpret_cast<RpClumpForAllAtomicsFn>(addr_->rpClumpForAllAtomics)(clump, &GetSkinHierCB, &hctx);
-            RwHAnimHierarchyRead* hier = hctx.out;
-            if (hier && hier->currentAnim && hier->numNodes > 0 && hier->numNodes <= 64) {
-                const int32_t kfSize = *reinterpret_cast<const int32_t*>(hier->currentAnim + 0x24);
-                if (kfSize >= 0x24 && kfSize <= 0x80) {
-                    const uint8_t* frames = hier->currentAnim + 0x48;
-                    auto idToIdx = reinterpret_cast<RpHAnimIDGetIndexFn>(addr_->rpHAnimIDGetIndex);
-                    snap.boneCount = static_cast<uint8_t>(kCoreBoneCount);
-                    for (size_t i = 0; i < kCoreBoneCount; ++i) {
-                        const int32_t idx = idToIdx(hier, kCoreBoneTags[i]);
-                        if (idx >= 0 && idx < hier->numNodes) {
-                            const uint8_t* kf = frames + static_cast<size_t>(idx) * static_cast<size_t>(kfSize);
-                            // RpHAnimStdInterpFrame: header (8B), RtQuat q (16B: x,y,z,w), RwV3d t (12B)
-                            Quat q{};
-                            std::memcpy(&q, kf + 0x08, sizeof(Quat));
-                            snap.boneQuat[i] = NormalizeQuat(q);
-                            if (kCoreBoneTags[i] == 1) { // BONE_pelvis
-                                Vec3 t{};
-                                std::memcpy(&t, kf + 0x18, sizeof(Vec3));
-                                if (IsFiniteVec3(t) && std::fabs(t.x) < 10.0f &&
-                                    std::fabs(t.y) < 10.0f && std::fabs(t.z) < 10.0f) {
-                                    snap.pelvisOffset = t;
-                                }
-                            }
-                        } else {
-                            snap.boneQuat[i] = { 0.0f, 0.0f, 0.0f, 1.0f };
-                        }
-                    }
-                    if (!poseDiagLogged_ && logFn_) {
-                        poseDiagLogged_ = true;
-                        char buf[200];
-                        std::snprintf(buf, sizeof(buf),
-                            "PoseSample: hier=%p flags=0x%X nodes=%d kfSize=%d pelvis=(%.3f,%.3f,%.3f) headQ=(%.2f,%.2f,%.2f,%.2f)",
-                            hier, hier->flags, hier->numNodes, kfSize,
-                            snap.pelvisOffset.x, snap.pelvisOffset.y, snap.pelvisOffset.z,
-                            snap.boneQuat[5].x, snap.boneQuat[5].y, snap.boneQuat[5].z, snap.boneQuat[5].w);
-                        logFn_(buf);
-                    }
-                }
-            }
-        }
+        samplePedBones(ped, snap);
     }
 
     if (IsValidPos(snap.pos)) {

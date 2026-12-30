@@ -292,6 +292,14 @@ void NetClient::SendOutgoing(SOCKET sock, const sockaddr_in& serverAddr, uint64_
         return;
     lastSendMs_ = nowMs;
 
+    auto clampMm = [](float meters) -> int16_t {
+        if (!IsFinite(meters)) return 0;
+        float mm = meters * 1000.0f;
+        if (mm < -32767.0f) mm = -32767.0f;
+        if (mm > 32767.0f) mm = 32767.0f;
+        return static_cast<int16_t>(std::lround(mm));
+    };
+
     if (local.inVehicle && IsValidVehicleModel(local.modelId)) {
         StateVehiclePacket pkt{};
         pkt.header = MakeHeader(PacketType::StateVehicle);
@@ -320,7 +328,14 @@ void NetClient::SendOutgoing(SOCKET sock, const sockaddr_in& serverAddr, uint64_
         pkt.reserved = local.missingMask;
         pkt.panelDamageFlags = local.panelDamageFlags;
         pkt.driverTorsoQuat = PackQuat(local.driverTorsoQuat);
-        sendto(sock, reinterpret_cast<const char*>(&pkt), sizeof(pkt), 0,
+        pkt.boneCount = (local.boneCount <= kMaxBones) ? local.boneCount : 0;
+        pkt.pelvisOffset[0] = clampMm(local.pelvisOffset.x);
+        pkt.pelvisOffset[1] = clampMm(local.pelvisOffset.y);
+        pkt.pelvisOffset[2] = clampMm(local.pelvisOffset.z);
+        for (uint8_t i = 0; i < pkt.boneCount; ++i)
+            pkt.boneQuat[i] = PackQuat(local.boneQuat[i]);
+        const size_t sendLen = ExpectedStateVehicleSize(pkt.boneCount);
+        sendto(sock, reinterpret_cast<const char*>(&pkt), static_cast<int>(sendLen), 0,
             reinterpret_cast<const sockaddr*>(&serverAddr), sizeof(serverAddr));
     } else {
         StatePedPacket pkt{};
@@ -337,13 +352,6 @@ void NetClient::SendOutgoing(SOCKET sock, const sockaddr_in& serverAddr, uint64_
         pkt.pos = local.pos;
         pkt.vel = local.vel;
         pkt.rootQuat = PackQuat(local.rot);
-        auto clampMm = [](float meters) -> int16_t {
-            if (!IsFinite(meters)) return 0;
-            float mm = meters * 1000.0f;
-            if (mm < -32767.0f) mm = -32767.0f;
-            if (mm > 32767.0f) mm = 32767.0f;
-            return static_cast<int16_t>(std::lround(mm));
-        };
         pkt.pelvisOffset[0] = clampMm(local.pelvisOffset.x);
         pkt.pelvisOffset[1] = clampMm(local.pelvisOffset.y);
         pkt.pelvisOffset[2] = clampMm(local.pelvisOffset.z);
@@ -528,6 +536,14 @@ void NetClient::HandlePacket(const uint8_t* data, size_t len, uint64_t nowMs) {
                 s.missingMask = p->reserved;
                 s.panelDamageFlags = p->panelDamageFlags;
                 s.driverTorsoQuat = UnpackQuat(p->driverTorsoQuat);
+                s.pelvisOffset = {
+                    static_cast<float>(p->pelvisOffset[0]) * 0.001f,
+                    static_cast<float>(p->pelvisOffset[1]) * 0.001f,
+                    static_cast<float>(p->pelvisOffset[2]) * 0.001f
+                };
+                s.boneCount = p->boneCount;
+                for (uint8_t i = 0; i < p->boneCount; ++i)
+                    s.boneQuat[i] = UnpackQuat(p->boneQuat[i]);
                 s.pos = p->pos;
                 s.vel = p->vel;
                 s.rot = UnpackQuat(p->quat);

@@ -1683,6 +1683,7 @@ void GhostAssets::RenderGhost(const GhostRenderState& ghost, uint8_t alpha, bool
         }
 
         CachedPed* driver = nullptr;
+        CachedWeapon* driverWep = nullptr;
         if (!veh->hideDriver && veh->hasSeatPos) {
             driver = GetOrLoadPed(ghost.skinId);
             if (driver && driver->clump && driver->hier && driver->hier->pMatrixArray) {
@@ -1702,7 +1703,27 @@ void GhostAssets::RenderGhost(const GhostRenderState& ghost, uint8_t alpha, bool
                     TransformPoint(seatBase, seatLocal).y,
                     TransformPoint(seatBase, seatLocal).z
                 };
-                ApplySeatedDriverPose(*driver, veh->kind, ghost, seatWorld);
+                if (ghost.boneCount == kCoreBoneCount) {
+                    RwMatrix drvHand = seatWorld;
+                    bool haveDrvHand = false;
+                    ApplyPedPose(*driver, ghost, seatWorld, &drvHand, &haveDrvHand);
+                    if (haveDrvHand && ghost.weaponType > 0) {
+                        driverWep = GetOrLoadWeapon(ghost.weaponType);
+                        if (driverWep && driverWep->clump) {
+                            void* wepRoot = *reinterpret_cast<void* const*>(
+                                static_cast<const BYTE*>(driverWep->clump) + kRpObjectParentOff);
+                            if (wepRoot) {
+                                std::memcpy(static_cast<BYTE*>(wepRoot) + kRwFrameModellingOff,
+                                    &drvHand, sizeof(RwMatrix));
+                                reinterpret_cast<RwFrameUpdateObjectsFn>(addr_->rwFrameUpdateObjects)(wepRoot);
+                            }
+                        } else {
+                            driverWep = nullptr;
+                        }
+                    }
+                } else {
+                    ApplySeatedDriverPose(*driver, veh->kind, ghost, seatWorld);
+                }
             } else {
                 driver = nullptr;
             }
@@ -1750,6 +1771,7 @@ void GhostAssets::RenderGhost(const GhostRenderState& ghost, uint8_t alpha, bool
                 }
             }
             if (driver) RenderClumpRaw(driver->clump);
+            if (driverWep) RenderClumpRaw(driverWep->clump);
             d3dSet(kD3drsColorWriteEnable, prevColorWrite);
         }
 
@@ -1768,6 +1790,7 @@ void GhostAssets::RenderGhost(const GhostRenderState& ghost, uint8_t alpha, bool
         forAllAtomics(veh->clump, &ApplyAlphaAtomicCB, &matCtx);
         if (wheelAtomic) ApplyAlphaToAtomic(wheelAtomic, alpha, matCtx.saved);
         if (driver) forAllAtomics(driver->clump, &ApplyAlphaAtomicCB, &matCtx);
+        if (driverWep) forAllAtomics(driverWep->clump, &ApplyAlphaAtomicCB, &matCtx);
 
         // Pass 2: alpha-blended color pass for vehicle + wheels + seated driver.
         d3dSet(kD3drsAlphaTestEnable, 0u);
@@ -1785,6 +1808,7 @@ void GhostAssets::RenderGhost(const GhostRenderState& ghost, uint8_t alpha, bool
             }
         }
         if (driver) RenderClumpRaw(driver->clump);
+        if (driverWep) RenderClumpRaw(driverWep->clump);
 
         RestoreSavedMaterials(matCtx.saved);
         for (const EditableMat& em : veh->mats1) std::memcpy(em.colorPtr, em.origColor, 4);
