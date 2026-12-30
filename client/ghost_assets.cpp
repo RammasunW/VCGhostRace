@@ -104,7 +104,7 @@ void QuatToMatrix(const Quat& q, const Vec3& pos, Mat& m) {
     m.up = { u.x, u.y, u.z };
     m.at = { a.x, a.y, a.z };
     m.pos = { pos.x, pos.y, pos.z };
-    m.flags = 0x00020003u;
+    m.flags = 0x00000003u; // rwMATRIXTYPEORTHONORMAL (NEVER set rwMATRIXINTERNALIDENTITY!)
     m.pad1 = 0;
     m.pad2 = 0;
     m.pad3 = 0;
@@ -129,7 +129,7 @@ void MulMatrix(const Mat& l, const Mat& p, Mat& out) {
     out.pos.y = l.pos.x * p.right.y + l.pos.y * p.up.y + l.pos.z * p.at.y + p.pos.y;
     out.pos.z = l.pos.x * p.right.z + l.pos.y * p.up.z + l.pos.z * p.at.z + p.pos.z;
 
-    out.flags = 0x00020003u;
+    out.flags = 0x00000003u; // rwMATRIXTYPEORTHONORMAL (NEVER set rwMATRIXINTERNALIDENTITY!)
     out.pad1 = 0;
     out.pad2 = 0;
     out.pad3 = 0;
