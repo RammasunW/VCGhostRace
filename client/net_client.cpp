@@ -143,6 +143,10 @@ void NetClient::SubmitLocalSample(const LocalSnapshot& sample) {
         gs.pos = sample.pos;
         gs.vel = sample.vel;
         gs.rot = sample.rot;
+        gs.pelvisOffset = sample.pelvisOffset;
+        gs.boneCount = (sample.boneCount <= kMaxBones) ? sample.boneCount : 0;
+        for (uint8_t i = 0; i < gs.boneCount; ++i)
+            gs.boneQuat[i] = sample.boneQuat[i];
 
         LoopbackItem item{};
         item.deliverAtMs = sample.sampleTimeMs + static_cast<uint64_t>(cfgLoopbackDelayMs_);
@@ -281,7 +285,7 @@ void NetClient::SendOutgoing(SOCKET sock, const sockaddr_in& serverAddr, uint64_
         pkt.slotId = slotId;
         pkt.currArea = local.currArea;
         pkt.weaponType = IsValidWeaponType(local.weaponType) ? local.weaponType : 0;
-        pkt.boneCount = 0; // Phase 1 sends root transform; Phase 2 populates compact bones
+        pkt.boneCount = (local.boneCount <= kMaxBones) ? local.boneCount : 0;
         pkt.stateFlags = local.stateFlags;
         pkt.skinId = skinId;
         pkt.sessionNonce = nonce;
@@ -290,7 +294,20 @@ void NetClient::SendOutgoing(SOCKET sock, const sockaddr_in& serverAddr, uint64_
         pkt.pos = local.pos;
         pkt.vel = local.vel;
         pkt.rootQuat = PackQuat(local.rot);
-        const size_t sendLen = ExpectedStatePedSize(0);
+        auto clampMm = [](float meters) -> int16_t {
+            if (!IsFinite(meters)) return 0;
+            float mm = meters * 1000.0f;
+            if (mm < -32767.0f) mm = -32767.0f;
+            if (mm > 32767.0f) mm = 32767.0f;
+            return static_cast<int16_t>(std::lround(mm));
+        };
+        pkt.pelvisOffset[0] = clampMm(local.pelvisOffset.x);
+        pkt.pelvisOffset[1] = clampMm(local.pelvisOffset.y);
+        pkt.pelvisOffset[2] = clampMm(local.pelvisOffset.z);
+        for (uint8_t i = 0; i < pkt.boneCount; ++i) {
+            pkt.boneQuat[i] = PackQuat(local.boneQuat[i]);
+        }
+        const size_t sendLen = ExpectedStatePedSize(pkt.boneCount);
         sendto(sock, reinterpret_cast<const char*>(&pkt), static_cast<int>(sendLen), 0,
             reinterpret_cast<const sockaddr*>(&serverAddr), sizeof(serverAddr));
     }
@@ -419,6 +436,15 @@ void NetClient::HandlePacket(const uint8_t* data, size_t len, uint64_t nowMs) {
                 s.pos = p->pos;
                 s.vel = p->vel;
                 s.rot = UnpackQuat(p->rootQuat);
+                s.pelvisOffset = {
+                    static_cast<float>(p->pelvisOffset[0]) * 0.001f,
+                    static_cast<float>(p->pelvisOffset[1]) * 0.001f,
+                    static_cast<float>(p->pelvisOffset[2]) * 0.001f
+                };
+                s.boneCount = p->boneCount;
+                for (uint8_t i = 0; i < p->boneCount; ++i) {
+                    s.boneQuat[i] = UnpackQuat(p->boneQuat[i]);
+                }
                 pe.interp.Push(s);
             }
             ReleaseSRWLockExclusive(&lock_);

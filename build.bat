@@ -39,6 +39,7 @@ cl /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /O2 /MT /LD ^
     client\dllmain.cpp ^
     client\net_client.cpp ^
     client\interpolation.cpp ^
+    client\img_archive.cpp ^
     client\ghost_assets.cpp ^
     client\ghost_render.cpp ^
     client\ui_window.cpp ^
@@ -52,12 +53,13 @@ echo [4/4] Building loopback_check.exe...
 cl /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /O2 /MT ^
     tools\loopback_check.cpp ^
     client\interpolation.cpp ^
+    client\img_archive.cpp ^
     /Fo:build\ ^
     /link /MACHINE:X86 ws2_32.lib ^
     /OUT:build\loopback_check.exe
 if errorlevel 1 goto fail
 
-echo All Phase 1 targets built cleanly in build\.
+echo All targets built cleanly in build\.
 popd
 exit /b 0
 

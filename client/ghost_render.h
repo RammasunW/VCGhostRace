@@ -10,8 +10,9 @@ namespace vcgr {
 
 class GhostRenderer {
 public:
-    bool Install(const AddrTable* addr, NetClient* net, const ClientConfig& initialCfg);
-    void Remove();
+    bool Install(const AddrTable* addr, NetClient* net, const ClientConfig& initialCfg,
+        const std::wstring& gameDir, AssetLogFn logFn);
+    void Remove(bool destroyRwObjects = true);
     void SetConfig(const ClientConfig& cfg);
     void CycleNametagMode(ClientConfig& outUpdated);
     void ToggleGhosts(ClientConfig& outUpdated);
@@ -31,6 +32,8 @@ private:
     SRWLOCK cfgLock_ = SRWLOCK_INIT;
     ClientConfig cfg_{};
 
+    AssetLogFn logFn_ = nullptr;
+    bool poseDiagLogged_ = false;
     bool hooksInstalled_ = false;
     BYTE origRenderEffects_[5] = {};
     BYTE patchRenderEffects_[5] = {};

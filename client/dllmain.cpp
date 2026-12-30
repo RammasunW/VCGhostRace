@@ -147,7 +147,8 @@ void Startup() {
     g_net.SetLoopback(g_cfg.loopbackEnabled, g_cfg.loopbackDelayMs);
     g_net.UpdateIdentity(g_cfg.nickname, g_cfg.skinId);
 
-    if (!g_renderer.Install(addr, &g_net, g_cfg)) {
+    const std::wstring gameDir = vcgr::GetModuleDirectoryW(nullptr);
+    if (!g_renderer.Install(addr, &g_net, g_cfg, gameDir, &Log)) {
         Log("ERROR: Signature check or hook install failed; plugin disabled.");
         return;
     }
@@ -171,7 +172,7 @@ void Startup() {
     g_stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     g_hotkeyThread = reinterpret_cast<HANDLE>(_beginthreadex(nullptr, 0, &HotkeyThreadProc, nullptr, 0, nullptr));
     g_initialized.store(true);
-    Log("VCGhostRace Phase 1 initialized cleanly (JP 2004).");
+    Log("VCGhostRace Phase 2 initialized cleanly (JP 2004).");
 }
 
 void Shutdown(bool processTerminating) {
@@ -194,7 +195,7 @@ void Shutdown(bool processTerminating) {
     }
     g_ui.Stop(!processTerminating);
     g_net.Stop(!processTerminating);
-    g_renderer.Remove();
+    g_renderer.Remove(!processTerminating);
     Log("VCGhostRace detached cleanly.");
     if (g_logFile != INVALID_HANDLE_VALUE) {
         CloseHandle(g_logFile);

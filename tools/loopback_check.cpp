@@ -13,6 +13,8 @@
 #include "../shared/hotkey.h"
 #include "../shared/protocol.h"
 #include "../shared/skin_catalog.h"
+#include "../shared/weapon_catalog.h"
+#include "../client/img_archive.h"
 #include "../client/interpolation.h"
 
 #pragma comment(lib, "Ws2_32.lib")
@@ -80,6 +82,33 @@ void TestValidationAndNickname() {
     Check(FindSkinById(8) == nullptr, "Skin catalog excludes gap ID 8");
     Check(FindSkinById(107) == nullptr && FindSkinById(108) == nullptr, "Skin catalog excludes gap IDs 107-108");
     Check(FindSkinById(7) != nullptr && FindSkinById(106) != nullptr, "Skin catalog includes valid IDs 7 and 106");
+    Check(FindSkinById(200) != nullptr && FindSkinById(232) != nullptr, "Skin catalog includes player & igsonny specials");
+
+    Check(WeaponAssetName(0) == nullptr, "Unarmed maps to nullptr weapon asset");
+    Check(std::strcmp(WeaponAssetName(17), "colt45") == 0, "WEAPONTYPE_COLT45 -> colt45");
+    Check(std::strcmp(WeaponAssetName(23), "uzi") == 0, "WEAPONTYPE_UZI -> uzi");
+    Check(std::strcmp(WeaponAssetName(26), "m4") == 0, "WEAPONTYPE_M4 -> m4");
+
+    // 22-bone STATE_PED packet size and validation.
+    StatePedPacket ped22{};
+    ped22.header = MakeHeader(PacketType::StatePed);
+    ped22.boneCount = static_cast<uint8_t>(kCoreBoneCount);
+    ped22.pos = { 1.0f, 2.0f, 10.0f };
+    Check(ExpectedStatePedSize(static_cast<uint8_t>(kCoreBoneCount)) <= 160u &&
+          ValidateStatePed(ped22, ExpectedStatePedSize(static_cast<uint8_t>(kCoreBoneCount))),
+        "Valid 22-bone STATE_PED fits compactly (<=160 B)");
+
+    // Live ImgArchive check against E:\GTAVCjpcopy (read-only).
+    ImgArchive img;
+    if (img.Open(L"E:\\GTAVCjpcopy")) {
+        std::vector<uint8_t> bytes;
+        Check(img.EntryCount() > 5000, "gta3.dir parsed >5000 entries");
+        Check(img.ReadEntry("male01.dff", bytes) && bytes.size() > 1000, "ImgArchive reads male01.dff");
+        Check(img.ReadEntry("male01.txd", bytes) && bytes.size() > 1000, "ImgArchive reads male01.txd");
+        Check(img.ReadEntry("player.dff", bytes) && bytes.size() > 1000, "ImgArchive reads player.dff");
+        Check(img.ReadEntry("colt45.dff", bytes) && bytes.size() > 1000, "ImgArchive reads colt45.dff");
+        Check(img.ReadEntry("pcj600.dff", bytes) && bytes.size() > 1000, "ImgArchive reads pcj600.dff");
+    }
 }
 
 void TestHotkeys() {
@@ -99,12 +128,19 @@ void TestInterpolationAndReplayFreeze() {
     PeerInterpolator pi;
     GhostSample s1{};
     s1.recvTimeMs = 1000; s1.seq = 1; s1.pos = { 0, 0, 10 };
+    s1.boneCount = static_cast<uint8_t>(kCoreBoneCount);
+    for (size_t i = 0; i < kCoreBoneCount; ++i) s1.boneQuat[i] = { 0, 0, 0, 1 };
     GhostSample s2{};
     s2.recvTimeMs = 1100; s2.seq = 2; s2.pos = { 10, 0, 10 };
+    s2.boneCount = static_cast<uint8_t>(kCoreBoneCount);
+    for (size_t i = 0; i < kCoreBoneCount; ++i) s2.boneQuat[i] = { 0, 0, 0, 1 };
+    s2.boneQuat[5] = NormalizeQuat({ 0, 0, 0.70710678f, 0.70710678f }); // head turned 90 deg
     pi.Push(s1);
     pi.Push(s2);
     GhostRenderState rs{};
-    Check(pi.Evaluate(1150, rs) && std::fabs(rs.pos.x - 5.0f) < 0.05f, "Linear interpolation midpoint");
+    Check(pi.Evaluate(1150, rs) && std::fabs(rs.pos.x - 5.0f) < 0.05f &&
+          rs.boneCount == kCoreBoneCount && std::fabs(rs.boneQuat[5].z - 0.3827f) < 0.02f,
+        "Linear position + per-bone slerp midpoint");
 
     GhostSample s3{};
     s3.recvTimeMs = 1200; s3.seq = 3; s3.stateFlags = kFlagReplay;
@@ -203,13 +239,34 @@ void TestLiveServerRelay() {
           std::strcmp(reinterpret_cast<PeerEventPacket*>(buf)->nickname, "Bob") == 0,
         "Client 1 receives JOIN for Bob");
 
+    // Client 1 sends 22-bone STATE_PED; Client 2 receives it with nonce stripped.
+    StatePedPacket sp{};
+    sp.header = MakeHeader(PacketType::StatePed);
+    sp.slotId = slot1;
+    sp.skinId = 1;
+    sp.weaponType = 17; // colt45
+    sp.boneCount = static_cast<uint8_t>(kCoreBoneCount);
+    sp.sessionNonce = 0xAAA1u;
+    sp.seq = 1;
+    sp.pos = { -190.0f, -470.0f, 10.7f };
+    sp.rootQuat = PackQuat({ 0, 0, 0, 1 });
+    for (size_t i = 0; i < kCoreBoneCount; ++i)
+        sp.boneQuat[i] = PackQuat({ 0, 0, 0, 1 });
+    const size_t pedLen = ExpectedStatePedSize(static_cast<uint8_t>(kCoreBoneCount));
+    SendUdp(c1, srv, &sp, pedLen);
+    n = RecvUdp(c2, buf, sizeof(buf), 500);
+    auto* gotPed = reinterpret_cast<StatePedPacket*>(buf);
+    Check(n == static_cast<int>(pedLen) && gotPed->boneCount == kCoreBoneCount &&
+          gotPed->weaponType == 17 && gotPed->sessionNonce == 0,
+        "Server relays 22-bone STATE_PED with weapon and stripped nonce");
+
     // Client 1 sends STATE_VEHICLE; Client 2 receives it with sessionNonce stripped to 0.
     StateVehiclePacket sv{};
     sv.header = MakeHeader(PacketType::StateVehicle);
     sv.slotId = slot1;
     sv.skinId = 1;
     sv.sessionNonce = 0xAAA1u;
-    sv.seq = 1;
+    sv.seq = 2;
     sv.modelId = 156;
     sv.lightSirenFlags = kVehLightHeadlightsOn | kVehLightSirenActive;
     sv.pos = { -190.0f, -470.0f, 10.7f };

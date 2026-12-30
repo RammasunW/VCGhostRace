@@ -4,6 +4,18 @@
 
 namespace vcgr {
 
+namespace {
+
+void CopyPose(const GhostSample& src, GhostRenderState& dst) {
+    dst.pelvisOffset = src.pelvisOffset;
+    const uint8_t n = (src.boneCount <= kMaxBones) ? src.boneCount : 0;
+    dst.boneCount = n;
+    for (uint8_t i = 0; i < n; ++i)
+        dst.boneQuat[i] = NormalizeQuat(src.boneQuat[i]);
+}
+
+} // namespace
+
 bool PeerInterpolator::Evaluate(uint64_t nowMs, GhostRenderState& out) const {
     if (count_ == 0)
         return false;
@@ -30,6 +42,7 @@ bool PeerInterpolator::Evaluate(uint64_t nowMs, GhostRenderState& out) const {
         fillCommon(newest);
         out.pos = newest.pos;
         out.rot = NormalizeQuat(newest.rot);
+        CopyPose(newest, out);
         return true;
     }
 
@@ -40,6 +53,7 @@ bool PeerInterpolator::Evaluate(uint64_t nowMs, GhostRenderState& out) const {
         fillCommon(s);
         out.pos = s.pos;
         out.rot = NormalizeQuat(s.rot);
+        CopyPose(s, out);
         return true;
     }
 
@@ -48,7 +62,6 @@ bool PeerInterpolator::Evaluate(uint64_t nowMs, GhostRenderState& out) const {
         uint64_t dtMs = renderTime - newest.recvTimeMs;
         if (dtMs > kMaxExtrapMs)
             dtMs = kMaxExtrapMs;
-        // CPhysical::m_vecMoveSpeed is in world units per 50 Hz physics step (0.02 s).
         const float steps = (static_cast<float>(dtMs) / 1000.0f) * 50.0f;
         out.pos = {
             newest.pos.x + newest.vel.x * steps,
@@ -56,6 +69,7 @@ bool PeerInterpolator::Evaluate(uint64_t nowMs, GhostRenderState& out) const {
             newest.pos.z + newest.vel.z * steps
         };
         out.rot = NormalizeQuat(newest.rot);
+        CopyPose(newest, out);
         return true;
     }
 
@@ -72,6 +86,7 @@ bool PeerInterpolator::Evaluate(uint64_t nowMs, GhostRenderState& out) const {
                 fillCommon(b);
                 out.pos = b.pos;
                 out.rot = NormalizeQuat(b.rot);
+                CopyPose(b, out);
                 return true;
             }
             const uint64_t span = b.recvTimeMs - a.recvTimeMs;
@@ -87,6 +102,20 @@ bool PeerInterpolator::Evaluate(uint64_t nowMs, GhostRenderState& out) const {
             out.rot = SlerpQuat(a.rot, b.rot, t);
             out.steerAngle = a.steerAngle + (b.steerAngle - a.steerAngle) * t;
             out.bikeLean = a.bikeLean + (b.bikeLean - a.bikeLean) * t;
+
+            if (a.boneCount == b.boneCount && b.boneCount > 0 && b.boneCount <= kMaxBones) {
+                out.pelvisOffset = {
+                    a.pelvisOffset.x + (b.pelvisOffset.x - a.pelvisOffset.x) * t,
+                    a.pelvisOffset.y + (b.pelvisOffset.y - a.pelvisOffset.y) * t,
+                    a.pelvisOffset.z + (b.pelvisOffset.z - a.pelvisOffset.z) * t
+                };
+                out.boneCount = b.boneCount;
+                for (uint8_t k = 0; k < b.boneCount; ++k) {
+                    out.boneQuat[k] = SlerpQuat(a.boneQuat[k], b.boneQuat[k], t);
+                }
+            } else {
+                CopyPose(b, out);
+            }
             return true;
         }
     }
@@ -94,6 +123,7 @@ bool PeerInterpolator::Evaluate(uint64_t nowMs, GhostRenderState& out) const {
     fillCommon(newest);
     out.pos = newest.pos;
     out.rot = NormalizeQuat(newest.rot);
+    CopyPose(newest, out);
     return true;
 }
 

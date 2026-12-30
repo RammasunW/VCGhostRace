@@ -47,6 +47,7 @@ struct AddrTable {
     DWORD streamingInfo;
     DWORD rwEngineInstance;
     DWORD skinAtomicOffset;
+    DWORD hAnimFrameOffsetPtr;
     DWORD fontDetails;
     DWORD cameraPos;
 
@@ -90,6 +91,9 @@ struct AddrTable {
     DWORD rwIm3DRenderIndexedPrimitive;
     DWORD rwFrameUpdateObjects;
     DWORD rwFrameGetLTM;
+    DWORD rwFrameForAllChildren;
+    DWORD rwFrameCreate;
+    DWORD rpAtomicSetFrame;
     DWORD rwMatrixUpdate;
     DWORD rwMatrixOptimize;
     DWORD rwTexDictStreamRead;
@@ -137,6 +141,7 @@ inline constexpr AddrTable kAddrJP = {
     0x0094ADD8u, // CStreaming::ms_aInfoForModel
     0x007840C8u, // RwEngineInstance
     0x007870BCu, // RpSkin atomic plugin offset
+    0x00941090u, // RpHAnim frame plugin offset (verified from 0x006453B0)
     0x0097C828u, // CFont::Details (aligned base; color starts at +1)
     0x007E16C4u, // TheCamera.m_matrix.pos (JP TheCamera=0x007E1690 + 0x34)
 
@@ -180,6 +185,9 @@ inline constexpr AddrTable kAddrJP = {
     0x00659FC0u, // RwIm3DRenderIndexedPrimitive
     0x00643D30u, // RwFrameUpdateObjects
     0x00643DB0u, // RwFrameGetLTM
+    0x00644090u, // RwFrameForAllChildren
+    0x00643AD0u, // RwFrameCreate
+    0x00641440u, // RpAtomicSetFrame
     0x006427E0u, // RwMatrixUpdate
     0x00642720u, // RwMatrixOptimize
     0x0061E420u, // RwTexDictionaryStreamRead

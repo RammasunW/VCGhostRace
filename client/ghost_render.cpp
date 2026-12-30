@@ -1,6 +1,7 @@
 #include "ghost_render.h"
 
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 namespace vcgr {
@@ -24,6 +25,40 @@ using FontFloatFn = void(__cdecl*)(float);
 using FontFloat2Fn = void(__cdecl*)(float, float);
 using FontColorFn = void(__cdecl*)(const CRGBA*);
 using FontPrintFn = void(__cdecl*)(float, float, const unsigned short*);
+using RpAtomicCB = void*(__cdecl*)(void*, void*);
+using RpClumpForAllAtomicsFn = void*(__cdecl*)(void*, RpAtomicCB, void*);
+using RpSkinAtomicGetHierFn = void*(__cdecl*)(void*);
+using RpHAnimIDGetIndexFn = int32_t(__cdecl*)(void*, int32_t);
+
+struct RwHAnimNodeInfoRead {
+    int32_t nodeID;
+    int32_t nodeIndex;
+    int32_t flags;
+    void* pFrame;
+};
+struct RwHAnimHierarchyRead {
+    int32_t flags;
+    int32_t numNodes;
+    void* pMatrixArray;
+    void* pMatrixArrayUnaligned;
+    RwHAnimNodeInfoRead* pNodeInfo;
+    void* parentFrame;
+    void* parentHierarchy;
+    int32_t rootParentOffset;
+    uint8_t* currentAnim; // +0x20 RtAnimInterpolator*; +0x24 interpKeyFrameSize; +0x48 first frame
+};
+struct GetSkinHierCtx {
+    RpSkinAtomicGetHierFn getFn;
+    RwHAnimHierarchyRead* out;
+};
+void* __cdecl GetSkinHierCB(void* atomic, void* data) {
+    auto* ctx = static_cast<GetSkinHierCtx*>(data);
+    if (void* h = ctx->getFn(atomic)) {
+        ctx->out = static_cast<RwHAnimHierarchyRead*>(h);
+        return nullptr;
+    }
+    return atomic;
+}
 
 bool WriteProtectedBytes(BYTE* dst, const BYTE* src, size_t len) {
     DWORD oldProt = 0;
@@ -58,6 +93,12 @@ bool GhostRenderer::VerifyRequiredSignatures(const AddrTable& a) const {
         { a.rwIm3DTransform,       8, { 0x8B, 0x44, 0x24, 0x08, 0x83, 0xEC, 0x08, 0x3D } },
         { a.rwIm3DEnd,             8, { 0x8B, 0x15, 0x70, 0x73, 0x7F, 0x00, 0x56, 0x8B } },
         { a.rwIm3DRenderIndexedPrimitive, 8, { 0xA1, 0x70, 0x73, 0x7F, 0x00, 0x8B, 0x0D, 0xC8 } },
+        { a.rwStreamOpen,          8, { 0xA1, 0xC8, 0x40, 0x78, 0x00, 0x8B, 0x0D, 0x48 } },
+        { a.rpClumpStreamRead,     8, { 0x83, 0xEC, 0x38, 0x8D, 0x44, 0x24, 0x04, 0x8D } },
+        { a.rpClumpRender,         8, { 0x8B, 0x44, 0x24, 0x04, 0x53, 0x55, 0x56, 0x8B } },
+        { a.rpClumpDestroy,        8, { 0x53, 0x55, 0x56, 0x8B, 0x74, 0x24, 0x10, 0x57 } },
+        { a.rpHAnimFrameGetHierarchy, 8, { 0x8B, 0x44, 0x24, 0x04, 0x8B, 0x0D, 0x90, 0x10 } },
+        { a.rpSkinAtomicGetHAnimHierarchy, 8, { 0x8B, 0x44, 0x24, 0x04, 0x8B, 0x0D, 0xBC, 0x70 } },
     };
     for (const Check& c : checks) {
         if (!MatchesBytes(c.addr, c.bytes, c.len))
@@ -66,7 +107,8 @@ bool GhostRenderer::VerifyRequiredSignatures(const AddrTable& a) const {
     return true;
 }
 
-bool GhostRenderer::Install(const AddrTable* addr, NetClient* net, const ClientConfig& initialCfg) {
+bool GhostRenderer::Install(const AddrTable* addr, NetClient* net, const ClientConfig& initialCfg,
+    const std::wstring& gameDir, AssetLogFn logFn) {
     if (hooksInstalled_ || !addr || !net)
         return false;
     if (!VerifyRequiredSignatures(*addr))
@@ -75,7 +117,8 @@ bool GhostRenderer::Install(const AddrTable* addr, NetClient* net, const ClientC
     addr_ = addr;
     net_ = net;
     cfg_ = initialCfg;
-    assets_.Bind(addr);
+    logFn_ = logFn;
+    assets_.Bind(addr, gameDir, logFn);
     g_instance = this;
 
     BYTE* site1 = reinterpret_cast<BYTE*>(addr_->callSiteRenderEffects);
@@ -106,7 +149,7 @@ bool GhostRenderer::Install(const AddrTable* addr, NetClient* net, const ClientC
     return true;
 }
 
-void GhostRenderer::Remove() {
+void GhostRenderer::Remove(bool destroyRwObjects) {
     if (!hooksInstalled_ || !addr_)
         return;
     BYTE* site1 = reinterpret_cast<BYTE*>(addr_->callSiteRenderEffects);
@@ -115,6 +158,7 @@ void GhostRenderer::Remove() {
         WriteProtectedBytes(site1, origRenderEffects_, 5);
     if (std::memcmp(site2, patchDrawFonts_, 5) == 0)
         WriteProtectedBytes(site2, origDrawFonts_, 5);
+    assets_.Shutdown(destroyRwObjects);
     hooksInstalled_ = false;
     g_instance = nullptr;
 }
@@ -256,6 +300,52 @@ void GhostRenderer::SampleLocalPlayer(uint64_t nowMs) {
         snap.pos = *pos;
         snap.vel = IsValidVel(*vel) ? *vel : Vec3{};
         snap.rot = BasisToQuat(*right, *up, *at);
+
+        // Read-only extraction of sender's 22 core HAnim bone quaternions from RW 3.4 currentAnim.
+        void* clump = *reinterpret_cast<void* const*>(pb + offsets::kEntityRwObject);
+        if (clump) {
+            GetSkinHierCtx hctx{ reinterpret_cast<RpSkinAtomicGetHierFn>(addr_->rpSkinAtomicGetHAnimHierarchy), nullptr };
+            reinterpret_cast<RpClumpForAllAtomicsFn>(addr_->rpClumpForAllAtomics)(clump, &GetSkinHierCB, &hctx);
+            RwHAnimHierarchyRead* hier = hctx.out;
+            if (hier && hier->currentAnim && hier->numNodes > 0 && hier->numNodes <= 64) {
+                const int32_t kfSize = *reinterpret_cast<const int32_t*>(hier->currentAnim + 0x24);
+                if (kfSize >= 0x24 && kfSize <= 0x80) {
+                    const uint8_t* frames = hier->currentAnim + 0x48;
+                    auto idToIdx = reinterpret_cast<RpHAnimIDGetIndexFn>(addr_->rpHAnimIDGetIndex);
+                    snap.boneCount = static_cast<uint8_t>(kCoreBoneCount);
+                    for (size_t i = 0; i < kCoreBoneCount; ++i) {
+                        const int32_t idx = idToIdx(hier, kCoreBoneTags[i]);
+                        if (idx >= 0 && idx < hier->numNodes) {
+                            const uint8_t* kf = frames + static_cast<size_t>(idx) * static_cast<size_t>(kfSize);
+                            // RpHAnimStdInterpFrame: header (8B), RtQuat q (16B: x,y,z,w), RwV3d t (12B)
+                            Quat q{};
+                            std::memcpy(&q, kf + 0x08, sizeof(Quat));
+                            snap.boneQuat[i] = NormalizeQuat(q);
+                            if (kCoreBoneTags[i] == 1) { // BONE_pelvis
+                                Vec3 t{};
+                                std::memcpy(&t, kf + 0x18, sizeof(Vec3));
+                                if (IsFiniteVec3(t) && std::fabs(t.x) < 10.0f &&
+                                    std::fabs(t.y) < 10.0f && std::fabs(t.z) < 10.0f) {
+                                    snap.pelvisOffset = t;
+                                }
+                            }
+                        } else {
+                            snap.boneQuat[i] = { 0.0f, 0.0f, 0.0f, 1.0f };
+                        }
+                    }
+                    if (!poseDiagLogged_ && logFn_) {
+                        poseDiagLogged_ = true;
+                        char buf[200];
+                        std::snprintf(buf, sizeof(buf),
+                            "PoseSample: hier=%p flags=0x%X nodes=%d kfSize=%d pelvis=(%.3f,%.3f,%.3f) headQ=(%.2f,%.2f,%.2f,%.2f)",
+                            hier, hier->flags, hier->numNodes, kfSize,
+                            snap.pelvisOffset.x, snap.pelvisOffset.y, snap.pelvisOffset.z,
+                            snap.boneQuat[5].x, snap.boneQuat[5].y, snap.boneQuat[5].z, snap.boneQuat[5].w);
+                        logFn_(buf);
+                    }
+                }
+            }
+        }
     }
 
     if (IsValidPos(snap.pos)) {
@@ -280,6 +370,7 @@ void GhostRenderer::OnAfterRenderEffects() {
     AcquireSRWLockShared(&cfgLock_);
     const bool enabled = cfg_.ghostsEnabled;
     const int opacityPercent = cfg_.opacityPercent;
+    const bool depthPrePass = cfg_.depthPrePass;
     ReleaseSRWLockShared(&cfgLock_);
 
     if (!enabled) {
@@ -287,6 +378,7 @@ void GhostRenderer::OnAfterRenderEffects() {
         return;
     }
 
+    assets_.BeginFrame();
     net_->GetRenderStates(nowMs, frameGhosts_);
     const Vec3 camPos = *reinterpret_cast<const Vec3*>(addr_->cameraPos);
     const float baseAlpha = static_cast<float>(opacityPercent) * 2.55f;
@@ -294,7 +386,6 @@ void GhostRenderer::OnAfterRenderEffects() {
     for (const GhostRenderState& g : frameGhosts_) {
         if (!g.visible || !IsValidPos(g.pos))
             continue;
-        // Smooth near-camera fade (1.0 .. 1.6 m) so ghosts never blind the racer.
         const float dist = std::sqrt(DistanceSq(camPos, g.pos));
         float nearFade = 1.0f;
         if (dist < 1.0f)
@@ -304,7 +395,7 @@ void GhostRenderer::OnAfterRenderEffects() {
 
         const uint8_t alpha = static_cast<uint8_t>(baseAlpha * nearFade);
         if (alpha > 1) {
-            assets_.RenderGhost(g, alpha, nowMs);
+            assets_.RenderGhost(g, alpha, depthPrePass, nowMs);
         }
     }
 }

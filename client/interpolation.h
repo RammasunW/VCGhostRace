@@ -22,6 +22,9 @@ struct GhostSample {
     Vec3 pos{};
     Vec3 vel{};
     Quat rot{ 0.0f, 0.0f, 0.0f, 1.0f };
+    Vec3 pelvisOffset{};
+    uint8_t boneCount = 0;
+    Quat boneQuat[kMaxBones]{};
 };
 
 struct GhostRenderState {
@@ -42,6 +45,9 @@ struct GhostRenderState {
     float bikeLean = 0.0f;
     Vec3 pos{};
     Quat rot{ 0.0f, 0.0f, 0.0f, 1.0f };
+    Vec3 pelvisOffset{};
+    uint8_t boneCount = 0;
+    Quat boneQuat[kMaxBones]{};
 };
 
 class PeerInterpolator {

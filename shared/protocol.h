@@ -7,11 +7,41 @@
 namespace vcgr {
 
 inline constexpr uint32_t kProtocolMagic = 0x52474356u; // "VCGR"
-inline constexpr uint16_t kProtocolVersion = 1u;
+inline constexpr uint16_t kProtocolVersion = 2u;
 inline constexpr size_t kMaxDatagramBytes = 512u;
 inline constexpr size_t kMaxNicknameLen = 23u;
 inline constexpr size_t kNicknameBufSize = 24u;
 inline constexpr size_t kMaxBones = 24u;
+inline constexpr size_t kCoreBoneCount = 22u;
+
+// Canonical VC HAnim bone tags (matches reVC Bones.h).
+// StatePedPacket::boneQuat[i] corresponds to kCoreBoneTags[i] when boneCount == kCoreBoneCount.
+inline constexpr int32_t kCoreBoneTags[kCoreBoneCount] = {
+    0,  // BONE_root
+    1,  // BONE_pelvis
+    2,  // BONE_spine
+    3,  // BONE_spine1
+    4,  // BONE_neck
+    5,  // BONE_head
+    21, // BONE_r_clavicle
+    22, // BONE_r_upperarm
+    23, // BONE_r_forearm
+    24, // BONE_r_hand
+    25, // BONE_r_finger
+    31, // BONE_l_clavicle
+    32, // BONE_l_upperarm
+    33, // BONE_l_forearm
+    34, // BONE_l_hand
+    35, // BONE_l_finger
+    41, // BONE_l_thigh
+    42, // BONE_l_calf
+    43, // BONE_l_foot
+    51, // BONE_r_thigh
+    52, // BONE_r_calf
+    53, // BONE_r_foot
+};
+inline constexpr int32_t kBoneTagRightHand = 24;
+inline constexpr size_t kCoreBoneIndexRightHand = 9;
 inline constexpr uint16_t kDefaultPort = 27888u;
 inline constexpr uint32_t kDefaultTimeoutMs = 8000u;
 inline constexpr uint8_t kDefaultMaxPlayers = 20u;

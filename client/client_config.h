@@ -26,6 +26,7 @@ struct ClientConfig {
     int opacityPercent = 45;
     NametagMode nametagMode = NametagMode::BehindWallsWithin100;
     bool ghostsEnabled = true;
+    bool depthPrePass = true;
     bool loopbackEnabled = false;
     int loopbackDelayMs = 1000;
     LanguageMode language = LanguageMode::Auto;
@@ -58,6 +59,7 @@ inline void LoadClientConfig(const std::wstring& iniPath, ClientConfig& cfg) {
         : NametagMode::BehindWallsWithin100;
 
     cfg.ghostsEnabled = ReadIniIntW(iniPath.c_str(), L"Display", L"GhostsEnabled", 1) != 0;
+    cfg.depthPrePass = ReadIniIntW(iniPath.c_str(), L"Display", L"DepthPrePass", 1) != 0;
     cfg.loopbackEnabled = ReadIniIntW(iniPath.c_str(), L"Debug", L"Loopback", 0) != 0;
     const int delay = ReadIniIntW(iniPath.c_str(), L"Debug", L"LoopbackDelayMs", 1000);
     cfg.loopbackDelayMs = (delay < 100) ? 100 : ((delay > 5000) ? 5000 : delay);
@@ -86,6 +88,7 @@ inline void SaveClientConfig(const std::wstring& iniPath, const ClientConfig& cf
     WriteIniIntW(iniPath.c_str(), L"Display", L"OpacityPercent", cfg.opacityPercent);
     WriteIniIntW(iniPath.c_str(), L"Display", L"NametagMode", static_cast<int>(cfg.nametagMode));
     WriteIniIntW(iniPath.c_str(), L"Display", L"GhostsEnabled", cfg.ghostsEnabled ? 1 : 0);
+    WriteIniIntW(iniPath.c_str(), L"Display", L"DepthPrePass", cfg.depthPrePass ? 1 : 0);
     WriteIniIntW(iniPath.c_str(), L"Debug", L"Loopback", cfg.loopbackEnabled ? 1 : 0);
     WriteIniIntW(iniPath.c_str(), L"Debug", L"LoopbackDelayMs", cfg.loopbackDelayMs);
     WriteIniStringW(iniPath.c_str(), L"UI", L"Language", FormatLanguageMode(cfg.language));
