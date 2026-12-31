@@ -911,7 +911,7 @@ void GhostRenderer::DrawProgressOverlay(uint64_t nowMs, bool compactCorner) {
     setJustifyOff();
     setRightJustifyOff();
     setCentreOff();
-    setWrapx(sw);
+    setWrapx(sw * 2.0f);
     setAlphaFade(255.0f);
     setDropShadow(compactCorner ? 1 : 2);
     const CRGBA shadow{ 0, 0, 0, 240 };
@@ -930,20 +930,27 @@ void GhostRenderer::DrawProgressOverlay(uint64_t nowMs, bool compactCorner) {
     const float sx = (compactCorner ? 0.28f : 0.44f) * fx;
     const float sy = (compactCorner ? 0.56f : 0.88f) * fy;
     const float rowH = (compactCorner ? 10.5f : 16.5f) * fy;
-    const float xName = compactCorner ? (sw - 220.0f * fx) : (sw * 0.22f);
+    const float xName = compactCorner ? (sw - 230.0f * fx) : (sw * 0.22f);
     const float xProg = compactCorner ? (sw - 122.0f * fx) : (sw * 0.48f);
     float y = compactCorner
         ? (sh - 12.0f * fy - static_cast<float>(maxRows + 1) * rowH)
         : (sh * 0.16f);
 
     char hdr[64] = "RACE PROGRESS";
+    if (compactCorner) {
+        std::snprintf(hdr, sizeof(hdr), "PROGRESS");
+    }
     if (rs.phase == RacePhase::Running) {
         char tbuf[24] = {};
         FormatRaceTimeMs(rs.elapsedMs, tbuf);
-        std::snprintf(hdr, sizeof(hdr), rs.timerPaused ? "RACE PROGRESS  [%s PAUSED]" : "RACE PROGRESS  [%s]", tbuf);
+        if (compactCorner) {
+            std::snprintf(hdr, sizeof(hdr), rs.timerPaused ? "PROGRESS [%s PAUSED]" : "PROGRESS [%s]", tbuf);
+        } else {
+            std::snprintf(hdr, sizeof(hdr), rs.timerPaused ? "RACE PROGRESS  [%s PAUSED]" : "RACE PROGRESS  [%s]", tbuf);
+        }
     } else if (rs.phase == RacePhase::Countdown) {
         const uint32_t secs = (rs.countdownRemainMs + 999u) / 1000u;
-        std::snprintf(hdr, sizeof(hdr), "STARTING IN %u...", secs);
+        std::snprintf(hdr, sizeof(hdr), compactCorner ? "START IN %u..." : "STARTING IN %u...", secs);
     }
     const CRGBA hdrCol{ 255, 225, 110, 255 };
     printAsciiLeft(xName, y, sx * (compactCorner ? 1.05f : 1.12f), sy * (compactCorner ? 1.05f : 1.12f), hdrCol, hdr);
