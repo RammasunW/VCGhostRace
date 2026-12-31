@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "../shared/hotkey.h"
+#include "../shared/mission_catalog.h"
 #include "../shared/protocol.h"
 #include "../shared/skin_catalog.h"
 #include "../shared/vehicle_catalog.h"
@@ -134,6 +135,22 @@ void TestValidationAndNickname() {
         Check(img.ReadEntry("cellphone.dff", bytes) && bytes.size() > 500, "ImgArchive reads cellphone.dff");
         Check(img.ReadEntry("cellphone.txd", bytes) && bytes.size() > 500, "ImgArchive reads cellphone.txd");
         Check(img.ReadEntry("pcj600.dff", bytes) && bytes.size() > 1000, "ImgArchive reads pcj600.dff");
+    }
+
+    // Live JP main.scm mission hash check (read-only).
+    std::vector<uint64_t> mHashes;
+    if (LoadMainScmMissionHashes(L"E:\\GTAVCjpcopy", mHashes)) {
+        Check(mHashes.size() == kVcMissionCount + 1, "main.scm loaded 97 mission script hashes");
+        bool allUnique = true;
+        for (size_t i = 0; i < mHashes.size(); ++i) {
+            for (size_t j = i + 1; j < mHashes.size(); ++j) {
+                if (mHashes[i] == mHashes[j]) allUnique = false;
+            }
+        }
+        Check(allUnique, "All 97 main.scm 256B mission hashes are unique");
+        Check(std::strcmp(kVcMissionNames[2], "The Party") == 0 &&
+              FindMissionIndexByHash(mHashes, mHashes[3]) == 3,
+            "Mission hash index 3 maps uniquely to The Party");
     }
 }
 

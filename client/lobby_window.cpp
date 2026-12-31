@@ -106,9 +106,16 @@ std::wstring FormatLobbyEventLine(const LobbyEventItem& ev, const UiStrings& s) 
         default:
             return L"";
     }
-    wchar_t line[320] = {};
-    std::swprintf(line, 320, L"[%02u:%02u:%02u] %s",
-        ev.localTime.wHour, ev.localTime.wMinute, ev.localTime.wSecond, body);
+    wchar_t line[352] = {};
+    if (ev.hasRaceTime) {
+        char rtBuf[24] = {};
+        FormatRaceTimeMs(ev.raceTimeMs, rtBuf);
+        std::swprintf(line, 352, L"[%02u:%02u:%02u] [%S] %s",
+            ev.localTime.wHour, ev.localTime.wMinute, ev.localTime.wSecond, rtBuf, body);
+    } else {
+        std::swprintf(line, 352, L"[%02u:%02u:%02u] %s",
+            ev.localTime.wHour, ev.localTime.wMinute, ev.localTime.wSecond, body);
+    }
     return line;
 }
 

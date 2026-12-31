@@ -49,6 +49,9 @@ struct AddrTable {
     DWORD replayMode;
     DWORD menuManager;
     DWORD bigMessages;
+    DWORD missionScriptBase;
+    DWORD activeScripts;
+    DWORD alreadyRunningMission;
     DWORD waterCannons;
     DWORD timerMs;
     DWORD timerUserPause;
@@ -156,6 +159,9 @@ inline constexpr AddrTable kAddrJP = {
     0x00A0DB06u, // CReplay::Mode (0 = record, 1 = playback)
     0x00866638u, // FrontEndMenuManager (m_bMenuActive at +0x38)
     0x0085E018u, // CMessages::BIGMessages[6] (stride 0xB0; [1]=mission title)
+    0x00855370u, // &CTheScripts::ScriptSpace[SIZE_MAIN_SCRIPT] (0x81E288 + 0x370E8)
+    0x00972340u, // CTheScripts::pActiveScripts
+    0x00A0DB8Cu, // CTheScripts::bAlreadyRunningAMissionScript
     0x0097C354u, // CWaterCannons::aCannons[3] (stride 0x19C)
     0x00971B34u, // CTimer::m_snTimeInMilliseconds
     0x00A0DB46u, // CTimer::m_UserPause
@@ -302,6 +308,8 @@ namespace offsets {
     inline constexpr size_t kMenuActive = 0x38;         // bool
     inline constexpr size_t kMenuWantToRestart = 0x39;  // bool
     inline constexpr size_t kMenuWantToLoad = 0x3C;     // bool
+    inline constexpr size_t kScriptNext = 0x00;         // CRunningScript::next
+    inline constexpr size_t kScriptIsMission = 0x7A;    // CRunningScript::m_bIsMissionScript
     inline constexpr size_t kStreamingInfoStride = 0x14;
     inline constexpr size_t kStreamingInfoLoadState = 0x08;
     inline constexpr size_t kStreamingInfoFlags = 0x09;

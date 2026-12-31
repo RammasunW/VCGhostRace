@@ -74,8 +74,9 @@ private:
     uint64_t goBannerUntilMs_ = 0;
     bool pendingGoAfterSpawn_ = false;
     int8_t prevWbState_ = 0;
-    std::string lastMissionTitle_;
-    uint64_t lastMissionSentMs_ = 0;
+    std::vector<uint64_t> missionHashes_;
+    uintptr_t lastMissionScriptPtr_ = 0;
+    int lastMissionIdx_ = -1;
     std::vector<GhostRenderState> frameGhosts_;
     struct LosCacheEntry {
         uint32_t frame = 0;

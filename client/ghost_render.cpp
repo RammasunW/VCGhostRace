@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include "../shared/config_util.h"
+#include "../shared/mission_catalog.h"
 #include "../shared/vehicle_catalog.h"
 
 namespace vcgr {
@@ -134,6 +135,15 @@ bool GhostRenderer::Install(const AddrTable* addr, NetClient* net, const ClientC
     cfg_ = initialCfg;
     logFn_ = logFn;
     assets_.Bind(addr, gameDir, logFn);
+    if (LoadMainScmMissionHashes(gameDir, missionHashes_)) {
+        if (logFn_) {
+            char mbuf[96];
+            std::snprintf(mbuf, sizeof(mbuf), "MissionWatch: loaded %zu SCM mission hashes from main.scm.", missionHashes_.size());
+            logFn_(mbuf);
+        }
+    } else if (logFn_) {
+        logFn_("WARNING: MissionWatch could not load data\\main.scm mission hashes; mission start feed disabled.");
+    }
     g_instance = this;
 
     BYTE* site1 = reinterpret_cast<BYTE*>(addr_->callSiteRenderEffects);
@@ -630,7 +640,8 @@ void GhostRenderer::ProcessRaceAndLocalEvents(uint64_t nowMs) {
         pendingNewGame_ = false;
         pendingGoAfterSpawn_ = false;
         prevWbState_ = 0;
-        lastMissionTitle_.clear();
+        lastMissionScriptPtr_ = 0;
+        lastMissionIdx_ = -1;
         return;
     }
 
@@ -684,8 +695,11 @@ void GhostRenderer::ProcessRaceAndLocalEvents(uint64_t nowMs) {
     }
 
     const int32_t gameState = *reinterpret_cast<const int32_t*>(addr_->gGameState);
-    if (gameState != addr_->playingGameState)
+    if (gameState != addr_->playingGameState) {
+        lastMissionScriptPtr_ = 0;
+        lastMissionIdx_ = -1;
         return;
+    }
 
     if (pendingGoAfterSpawn_ && !pendingNewGame_ &&
         *reinterpret_cast<const uint8_t*>(addr_->menuManager + offsets::kMenuActive) == 0 &&
@@ -704,37 +718,44 @@ void GhostRenderer::ProcessRaceAndLocalEvents(uint64_t nowMs) {
         prevWbState_ = wbState;
     }
 
-    // 3. Mission start title detection (read-only watch on CMessages::BIGMessages[1].m_Stack[0].m_pText).
-    const uint16_t* msgPtr = *reinterpret_cast<const uint16_t* const*>(
-        addr_->bigMessages + 1u * offsets::kBigMsgStride);
-    if (msgPtr) {
-        wchar_t wideBuf[kLobbyTextBufSize] = {};
-        size_t len = 0;
-        size_t idx = 0;
-        while (len + 1 < kLobbyTextBufSize && idx < 128) {
-            const uint16_t ch = msgPtr[idx] & 0x7FFFu; // strip JP font flag bit if present
-            if (ch == 0) break;
-            if (ch == '~' && msgPtr[idx + 1] != 0) {
-                size_t k = idx + 1;
-                while (k < 128 && (msgPtr[k] & 0x7FFFu) != 0 && (msgPtr[k] & 0x7FFFu) != '~')
-                    ++k;
-                if (k < 128 && (msgPtr[k] & 0x7FFFu) == '~') {
-                    idx = k + 1;
-                    continue;
+    // 3. Read-only SCM mission launch detection (CTheScripts::bAlreadyRunningAMissionScript,
+    // pActiveScripts -> m_bIsMissionScript, and 256-byte prefix hash of loaded mission script).
+    if (!missionHashes_.empty()) {
+        const uint8_t running = *reinterpret_cast<const uint8_t*>(addr_->alreadyRunningMission);
+        if (running == 0) {
+            lastMissionScriptPtr_ = 0;
+            lastMissionIdx_ = -1;
+        } else {
+            uintptr_t missionScript = 0;
+            uintptr_t node = *reinterpret_cast<const uintptr_t*>(addr_->activeScripts);
+            for (int iter = 0; iter < 96 && node != 0; ++iter) {
+                if (*reinterpret_cast<const uint8_t*>(node + offsets::kScriptIsMission) != 0) {
+                    missionScript = node;
+                    break;
+                }
+                node = *reinterpret_cast<const uintptr_t*>(node + offsets::kScriptNext);
+            }
+            if (missionScript == 0) {
+                lastMissionScriptPtr_ = 0;
+                lastMissionIdx_ = -1;
+            } else {
+                const uint64_t prefixHash = Fnv1a64(
+                    reinterpret_cast<const uint8_t*>(addr_->missionScriptBase),
+                    kMissionHashPrefixBytes);
+                const int scmIdx = FindMissionIndexByHash(missionHashes_, prefixHash);
+                if (scmIdx >= 1 && scmIdx <= static_cast<int>(kVcMissionCount)) {
+                    if (missionScript != lastMissionScriptPtr_ || scmIdx != lastMissionIdx_) {
+                        lastMissionScriptPtr_ = missionScript;
+                        lastMissionIdx_ = scmIdx;
+                        net_->QueueLobbyEvent(LobbyEventKind::MissionStart, kVcMissionNames[scmIdx - 1]);
+                    }
+                } else if (scmIdx == 0) {
+                    // MultiScriptArray[0] is the startup INITIAL script; ignore it.
+                    lastMissionScriptPtr_ = missionScript;
+                    lastMissionIdx_ = 0;
                 }
             }
-            wideBuf[len++] = static_cast<wchar_t>(ch);
-            ++idx;
         }
-        wideBuf[len] = L'\0';
-        std::string utf8 = TrimAscii(WideToUtf8(wideBuf));
-        if (!utf8.empty() && (utf8 != lastMissionTitle_ || (nowMs - lastMissionSentMs_) > 8000u)) {
-            lastMissionTitle_ = utf8;
-            lastMissionSentMs_ = nowMs;
-            net_->QueueLobbyEvent(LobbyEventKind::MissionStart, utf8.c_str());
-        }
-    } else if (!lastMissionTitle_.empty() && (nowMs - lastMissionSentMs_) > 6000u) {
-        lastMissionTitle_.clear();
     }
 }
 

@@ -738,6 +738,20 @@ void NetClient::HandlePacket(const uint8_t* data, size_t len, uint64_t nowMs) {
                 GetLocalTime(&item.localTime);
                 item.kind = static_cast<LobbyEventKind>(ev->kind);
                 item.timeMs = ev->timeMs;
+                if (item.kind == LobbyEventKind::RaceStart) {
+                    item.hasRaceTime = true;
+                    item.raceTimeMs = 0;
+                } else if (item.kind == LobbyEventKind::RaceFinish) {
+                    item.hasRaceTime = true;
+                    item.raceTimeMs = ev->timeMs;
+                } else if (item.kind != LobbyEventKind::RaceReset &&
+                           item.kind != LobbyEventKind::CountdownStart &&
+                           item.kind != LobbyEventKind::CountdownCancel &&
+                           raceState_.valid && raceState_.phase == RacePhase::Running) {
+                    item.hasRaceTime = true;
+                    const uint64_t dt = (nowMs > raceStateRecvMs_) ? (nowMs - raceStateRecvMs_) : 0;
+                    item.raceTimeMs = raceState_.elapsedMs + static_cast<uint32_t>(dt);
+                }
                 if (ev->nickname[0] != '\0')
                     SanitizeNickname(ev->nickname, item.nickname);
                 SanitizeLobbyText(ev->text, item.text);

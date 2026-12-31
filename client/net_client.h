@@ -92,6 +92,8 @@ struct LobbyEventItem {
     SYSTEMTIME localTime{};
     LobbyEventKind kind = LobbyEventKind::PlayerJoin;
     uint32_t timeMs = 0;
+    bool hasRaceTime = false;
+    uint32_t raceTimeMs = 0;
     char nickname[kNicknameBufSize] = {};
     char text[kLobbyTextBufSize] = {};
 };
