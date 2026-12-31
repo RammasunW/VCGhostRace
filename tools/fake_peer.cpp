@@ -52,6 +52,9 @@ struct BotConfig {
     vcgr::Vec3 anchor{ -190.0f, -470.0f, 10.7f };
     bool replayCycle = false;
     bool churn = false;
+    bool raceMode = false;
+    int finishAfterSec = 0;
+    uint16_t gameVersion = vcgr::kGameVersionJP;
     int durationSec = 0;
 };
 
@@ -65,6 +68,13 @@ struct Bot {
     uint16_t skinId = 7;
     char nickname[vcgr::kNicknameBufSize] = {};
     bool connected = false;
+    bool sentReady = false;
+    bool sentFinish = false;
+    vcgr::RacePhase racePhase = vcgr::RacePhase::Idle;
+    uint32_t lastRaceId = 0;
+    int missionStep = -1;
+    uint64_t raceStartedMs = 0;
+    uint64_t nextMissionMs = 0;
     uint64_t lastHelloMs = 0;
     uint64_t lastSendMs = 0;
     uint64_t lastHbMs = 0;
@@ -89,12 +99,15 @@ void PrintUsage() {
         "Usage: fake_peer.exe [options]\n"
         "  --host <ip>        Server IP/hostname (default: 127.0.0.1)\n"
         "  --port <port>      Server UDP port (default: 27888)\n"
+        "  --game <jp|intl>   Game version handshake (default: jp)\n"
         "  --count <1..19>    Number of bots to spawn (default: 3)\n"
         "  --mode <mode>      mix|ped|car|bike|heli|boat|siren|replay (default: mix)\n"
         "  --radius <meters>  Orbit radius around target (default: 7.0)\n"
         "  --pos <x> <y> <z>  Fixed anchor instead of following real player\n"
         "  --replay-cycle     Toggle FLAG_REPLAY freeze every 5s\n"
         "  --churn            Periodically leave and rejoin\n"
+        "  --race             Auto-Ready and cycle mission progress for overlay/scoreboard testing\n"
+        "  --finish-after <s> Auto-finish staggered bots after s seconds of Running (0 = stay in progress)\n"
         "  --seconds <n>      Exit automatically after n seconds (0 = until Ctrl+C)\n");
 }
 
@@ -110,6 +123,14 @@ bool ParseArgs(int argc, char** argv, BotConfig& cfg) {
         } else if (a == "--port" && needNext(1)) {
             int p = std::atoi(argv[++i]);
             if (p > 0 && p <= 65535) cfg.port = static_cast<uint16_t>(p);
+        } else if (a == "--game" && needNext(1)) {
+            std::string g = argv[++i];
+            if (g == "jp" || g == "JP") cfg.gameVersion = vcgr::kGameVersionJP;
+            else if (g == "intl" || g == "INTL" || g == "en" || g == "EN") cfg.gameVersion = vcgr::kGameVersionINTL;
+            else {
+                std::printf("Unknown game version '%s'\n", g.c_str());
+                return false;
+            }
         } else if (a == "--count" && needNext(1)) {
             int c = std::atoi(argv[++i]);
             cfg.count = (c < 1) ? 1 : ((c > 19) ? 19 : c);
@@ -139,6 +160,11 @@ bool ParseArgs(int argc, char** argv, BotConfig& cfg) {
             cfg.replayCycle = true;
         } else if (a == "--churn") {
             cfg.churn = true;
+        } else if (a == "--race") {
+            cfg.raceMode = true;
+        } else if (a == "--finish-after" && needNext(1)) {
+            int s = std::atoi(argv[++i]);
+            if (s >= 0) cfg.finishAfterSec = s;
         } else if (a == "--seconds" && needNext(1)) {
             int s = std::atoi(argv[++i]);
             if (s >= 0) cfg.durationSec = s;
@@ -202,11 +228,11 @@ uint16_t PickSkin(int idx) {
     return vcgr::SanitizeSkinId(kSkins[idx % (sizeof(kSkins) / sizeof(kSkins[0]))]);
 }
 
-void SendHello(Bot& b, const sockaddr_in& srv, uint64_t nowMs) {
+void SendHello(Bot& b, uint16_t gameVersion, const sockaddr_in& srv, uint64_t nowMs) {
     b.lastHelloMs = nowMs;
     vcgr::HelloPacket h{};
     h.header = vcgr::MakeHeader(vcgr::PacketType::Hello);
-    h.gameVersion = vcgr::kGameVersionJP;
+    h.gameVersion = gameVersion;
     h.skinId = b.skinId;
     h.sessionNonce = b.sessionNonce;
     std::memcpy(h.nickname, b.nickname, sizeof(h.nickname));
@@ -249,9 +275,32 @@ void HandleBotPacket(Bot& b, const uint8_t* data, size_t len,
             if (w->sessionNonce != b.sessionNonce) return;
             b.connected = true;
             b.slotId = w->slotId;
+            b.sentReady = false;
+            b.sentFinish = false;
+            b.missionStep = -1;
             b.tickHz = w->recommendedTickHz ? w->recommendedTickHz : 20;
             std::printf("[%s] JOINED slot=%u active=%u tick=%u Hz\n",
                 b.nickname, b.slotId, w->peerCount + 1, b.tickHz);
+            break;
+        }
+        case vcgr::PacketType::RaceState: {
+            const auto* rs = reinterpret_cast<const vcgr::RaceStatePacket*>(data);
+            if (!vcgr::ValidateRaceState(*rs, len)) return;
+            const auto phase = static_cast<vcgr::RacePhase>(rs->phase);
+            if (rs->raceId != b.lastRaceId) {
+                b.lastRaceId = rs->raceId;
+                b.sentReady = false;
+                b.sentFinish = false;
+                b.missionStep = -1;
+                b.raceStartedMs = 0;
+            }
+            if (phase == vcgr::RacePhase::Running && b.racePhase != vcgr::RacePhase::Running) {
+                b.raceStartedMs = nowMs;
+                b.nextMissionMs = nowMs + static_cast<uint64_t>(800 + b.index * 450);
+                b.missionStep = b.index;
+                b.sentFinish = false;
+            }
+            b.racePhase = phase;
             break;
         }
         case vcgr::PacketType::PeerEvent: {
@@ -515,9 +564,61 @@ int main(int argc, char** argv) {
 
             if (!b.connected) {
                 if (nowMs >= b.lastHelloMs + 600u) {
-                    SendHello(b, srv, nowMs);
+                    SendHello(b, cfg.gameVersion, srv, nowMs);
                 }
                 continue;
+            }
+
+            if (cfg.raceMode) {
+                if (!b.sentReady && b.racePhase != vcgr::RacePhase::Running) {
+                    b.sentReady = true;
+                    vcgr::RaceCommandPacket rc{};
+                    rc.header = vcgr::MakeHeader(vcgr::PacketType::RaceCommand);
+                    rc.slotId = b.slotId;
+                    rc.cmd = static_cast<uint8_t>(vcgr::RaceCmdKind::SetReady);
+                    rc.arg = 1;
+                    rc.sessionNonce = b.sessionNonce;
+                    SendUdp(b.sock, srv, &rc, sizeof(rc));
+                    std::printf("[%s] READY\n", b.nickname);
+                }
+                if (b.racePhase == vcgr::RacePhase::Running && !b.sentFinish) {
+                    static constexpr const char* kDemoMissions[] = {
+                        "An Old Friend",
+                        "The Party",
+                        "Back Alley Brawl",
+                        "Rub Out",
+                        "Cop Land",
+                        "Little Haiti Chopper Checkpoint",
+                        "Demolition Man",
+                        "Keep Your Friends Close...",
+                    };
+                    if (nowMs >= b.nextMissionMs) {
+                        const char* mn = kDemoMissions[static_cast<size_t>(b.missionStep) % 8];
+                        ++b.missionStep;
+                        b.nextMissionMs = nowMs + 8000u;
+                        vcgr::LobbyEventPacket ev{};
+                        ev.header = vcgr::MakeHeader(vcgr::PacketType::LobbyEvent);
+                        ev.slotId = b.slotId;
+                        ev.kind = static_cast<uint8_t>(vcgr::LobbyEventKind::MissionStart);
+                        ev.sessionNonce = b.sessionNonce;
+                        vcgr::SanitizeLobbyText(mn, ev.text);
+                        SendUdp(b.sock, srv, &ev, sizeof(ev));
+                        std::printf("[%s] started %s\n", b.nickname, mn);
+                    }
+                    if (cfg.finishAfterSec > 0 && b.raceStartedMs > 0) {
+                        const uint64_t waitMs = static_cast<uint64_t>(cfg.finishAfterSec + b.index * 3) * 1000u;
+                        if ((nowMs - b.raceStartedMs) >= waitMs) {
+                            b.sentFinish = true;
+                            vcgr::RaceCommandPacket fin{};
+                            fin.header = vcgr::MakeHeader(vcgr::PacketType::RaceCommand);
+                            fin.slotId = b.slotId;
+                            fin.cmd = static_cast<uint8_t>(vcgr::RaceCmdKind::ToggleFinish);
+                            fin.sessionNonce = b.sessionNonce;
+                            SendUdp(b.sock, srv, &fin, sizeof(fin));
+                            std::printf("[%s] FINISH\n", b.nickname);
+                        }
+                    }
+                }
             }
 
             if (nowMs - b.lastHbMs >= 1500u) {
