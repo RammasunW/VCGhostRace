@@ -34,7 +34,7 @@ private:
     void SampleLocalPlayer(uint64_t nowMs);
     void ProcessRaceAndLocalEvents(uint64_t nowMs);
     void DrawCountdownAndTimer(uint64_t nowMs, bool inGameplay);
-    void DrawProgressOverlay(uint64_t nowMs);
+    void DrawProgressOverlay(uint64_t nowMs, bool compactCorner);
 
     const AddrTable* addr_ = nullptr;
     NetClient* net_ = nullptr;

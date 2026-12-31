@@ -18,6 +18,11 @@ enum class NametagMode : int {
     AlwaysVisible = 2,
 };
 
+enum class ProgressOverlayMode : int {
+    HoldHotkey = 0,
+    AlwaysBottomRight = 1,
+};
+
 struct ClientConfig {
     std::string host = "127.0.0.1";
     uint16_t port = kDefaultPort;
@@ -25,6 +30,7 @@ struct ClientConfig {
     uint16_t skinId = kDefaultSkinId;
     int opacityPercent = 45;
     NametagMode nametagMode = NametagMode::BehindWallsWithin100;
+    ProgressOverlayMode progressOverlayMode = ProgressOverlayMode::HoldHotkey;
     bool ghostsEnabled = true;
     bool depthPrePass = true;
     bool loopbackEnabled = false;
@@ -61,6 +67,11 @@ inline void LoadClientConfig(const std::wstring& iniPath, ClientConfig& cfg) {
         ? static_cast<NametagMode>(nm)
         : NametagMode::BehindWallsWithin100;
 
+    const int pm = ReadIniIntW(iniPath.c_str(), L"Display", L"ProgressOverlayMode", 0);
+    cfg.progressOverlayMode = (pm == 1)
+        ? ProgressOverlayMode::AlwaysBottomRight
+        : ProgressOverlayMode::HoldHotkey;
+
     cfg.ghostsEnabled = ReadIniIntW(iniPath.c_str(), L"Display", L"GhostsEnabled", 1) != 0;
     cfg.depthPrePass = ReadIniIntW(iniPath.c_str(), L"Display", L"DepthPrePass", 1) != 0;
     cfg.loopbackEnabled = ReadIniIntW(iniPath.c_str(), L"Debug", L"Loopback", 0) != 0;
@@ -93,6 +104,7 @@ inline void SaveClientConfig(const std::wstring& iniPath, const ClientConfig& cf
     WriteIniIntW(iniPath.c_str(), L"Player", L"SkinId", cfg.skinId);
     WriteIniIntW(iniPath.c_str(), L"Display", L"OpacityPercent", cfg.opacityPercent);
     WriteIniIntW(iniPath.c_str(), L"Display", L"NametagMode", static_cast<int>(cfg.nametagMode));
+    WriteIniIntW(iniPath.c_str(), L"Display", L"ProgressOverlayMode", static_cast<int>(cfg.progressOverlayMode));
     WriteIniIntW(iniPath.c_str(), L"Display", L"GhostsEnabled", cfg.ghostsEnabled ? 1 : 0);
     WriteIniIntW(iniPath.c_str(), L"Display", L"DepthPrePass", cfg.depthPrePass ? 1 : 0);
     WriteIniIntW(iniPath.c_str(), L"Debug", L"Loopback", cfg.loopbackEnabled ? 1 : 0);

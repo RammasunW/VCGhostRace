@@ -848,8 +848,8 @@ void GhostRenderer::DrawCountdownAndTimer(uint64_t nowMs, bool inGameplay) {
     std::memcpy(detailsPtr, savedDetails, sizeof(savedDetails));
 }
 
-void GhostRenderer::DrawProgressOverlay(uint64_t nowMs) {
-    if (!addr_ || !net_ || !progressOverlayHeld_.load())
+void GhostRenderer::DrawProgressOverlay(uint64_t nowMs, bool compactCorner) {
+    if (!addr_ || !net_)
         return;
     const NetStatus netSt = net_->GetStatus();
     if (netSt.state != ConnState::Connected)
@@ -913,7 +913,7 @@ void GhostRenderer::DrawProgressOverlay(uint64_t nowMs) {
     setCentreOff();
     setWrapx(sw);
     setAlphaFade(255.0f);
-    setDropShadow(2);
+    setDropShadow(compactCorner ? 1 : 2);
     const CRGBA shadow{ 0, 0, 0, 240 };
     setDropColor(&shadow);
 
@@ -926,12 +926,15 @@ void GhostRenderer::DrawProgressOverlay(uint64_t nowMs) {
         printW(x, y, ws);
     };
 
-    const float xName = sw * 0.22f;
-    const float xProg = sw * 0.48f;
-    float y = sh * 0.16f;
-    const float rowH = 16.5f * fy;
-    const float sx = 0.44f * fx;
-    const float sy = 0.88f * fy;
+    const size_t maxRows = (sorted.size() > 20) ? 20 : sorted.size();
+    const float sx = (compactCorner ? 0.28f : 0.44f) * fx;
+    const float sy = (compactCorner ? 0.56f : 0.88f) * fy;
+    const float rowH = (compactCorner ? 10.5f : 16.5f) * fy;
+    const float xName = compactCorner ? (sw - 220.0f * fx) : (sw * 0.22f);
+    const float xProg = compactCorner ? (sw - 122.0f * fx) : (sw * 0.48f);
+    float y = compactCorner
+        ? (sh - 12.0f * fy - static_cast<float>(maxRows + 1) * rowH)
+        : (sh * 0.16f);
 
     char hdr[64] = "RACE PROGRESS";
     if (rs.phase == RacePhase::Running) {
@@ -943,12 +946,19 @@ void GhostRenderer::DrawProgressOverlay(uint64_t nowMs) {
         std::snprintf(hdr, sizeof(hdr), "STARTING IN %u...", secs);
     }
     const CRGBA hdrCol{ 255, 225, 110, 255 };
-    printAsciiLeft(xName, y, sx * 1.12f, sy * 1.12f, hdrCol, hdr);
-    y += rowH * 1.35f;
+    printAsciiLeft(xName, y, sx * (compactCorner ? 1.05f : 1.12f), sy * (compactCorner ? 1.05f : 1.12f), hdrCol, hdr);
+    y += rowH * (compactCorner ? 1.15f : 1.35f);
 
-    const size_t maxRows = (sorted.size() > 20) ? 20 : sorted.size();
     for (size_t i = 0; i < maxRows; ++i) {
         const RaceRowView& row = sorted[i];
+        char nameBuf[kNicknameBufSize] = {};
+        if (compactCorner && std::strlen(row.nickname) > 13) {
+            std::memcpy(nameBuf, row.nickname, 12);
+            nameBuf[12] = '.';
+            nameBuf[13] = '\0';
+        } else {
+            std::memcpy(nameBuf, row.nickname, sizeof(nameBuf));
+        }
         char prog[48] = {};
         CRGBA col{ 240, 248, 255, 245 };
         if (row.status == RaceRowStatus::Finished) {
@@ -969,7 +979,7 @@ void GhostRenderer::DrawProgressOverlay(uint64_t nowMs) {
             std::snprintf(prog, sizeof(prog), "DQ");
             col = { 255, 115, 115, 245 };
         }
-        printAsciiLeft(xName, y, sx, sy, col, row.nickname);
+        printAsciiLeft(xName, y, sx, sy, col, nameBuf);
         printAsciiLeft(xProg, y, sx, sy, col, prog);
         y += rowH;
     }
@@ -983,7 +993,9 @@ void GhostRenderer::OnBeforeDrawFontsOverlay(bool /*allowMenu*/) {
     const uint64_t nowMs = GetTickCount64();
     ProcessRaceAndLocalEvents(nowMs);
     DrawCountdownAndTimer(nowMs, false);
-    DrawProgressOverlay(nowMs);
+    if (progressOverlayHeld_.load()) {
+        DrawProgressOverlay(nowMs, false);
+    }
 }
 
 void GhostRenderer::OnBeforeDrawFonts2d() {
@@ -998,7 +1010,14 @@ void GhostRenderer::OnBeforeDrawFonts2d() {
     const uint8_t replayMode = *reinterpret_cast<const uint8_t*>(addr_->replayMode);
     if (gameState == addr_->playingGameState && menuActive == 0) {
         DrawCountdownAndTimer(nowMs, true);
-        DrawProgressOverlay(nowMs);
+        AcquireSRWLockShared(&cfgLock_);
+        const ProgressOverlayMode pmMode = cfg_.progressOverlayMode;
+        ReleaseSRWLockShared(&cfgLock_);
+        if (progressOverlayHeld_.load()) {
+            DrawProgressOverlay(nowMs, false);
+        } else if (pmMode == ProgressOverlayMode::AlwaysBottomRight && replayMode != 1) {
+            DrawProgressOverlay(nowMs, true);
+        }
     }
     if (frameGhosts_.empty())
         return;

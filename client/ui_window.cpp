@@ -21,6 +21,7 @@ enum ControlId : int {
     kIdSkin,
     kIdOpacity,
     kIdNametag,
+    kIdProgMode,
     kIdGhosts,
     kIdLoopback,
     kIdLang,
@@ -149,7 +150,7 @@ void UiWindow::RunLoop() {
         CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Microsoft YaHei UI");
 
     constexpr int kWinW = 470;
-    constexpr int kWinH = 636;
+    constexpr int kWinH = 666;
     const int sx = (GetSystemMetrics(SM_CXSCREEN) - kWinW) / 2;
     const int sy = (GetSystemMetrics(SM_CYSCREEN) - kWinH) / 2;
 
@@ -193,7 +194,7 @@ void UiWindow::CreateControls(HWND hwnd) {
     }
 
     // Display group
-    grpDisp_ = MakeCtrl(0, L"BUTTON", L"", BS_GROUPBOX, 12, 150, 430, 158, hwnd, 0, font_, selfModule_);
+    grpDisp_ = MakeCtrl(0, L"BUTTON", L"", BS_GROUPBOX, 12, 150, 430, 188, hwnd, 0, font_, selfModule_);
     lblOpacity_ = MakeCtrl(0, L"STATIC", L"", 0, 24, 176, 120, 20, hwnd, 0, font_, selfModule_);
     sldOpacity_ = MakeCtrl(0, TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_AUTOTICKS | WS_TABSTOP, 146, 172, 232, 28, hwnd, kIdOpacity, font_, selfModule_);
     SendMessageW(sldOpacity_, TBM_SETRANGE, TRUE, MAKELPARAM(10, 100));
@@ -203,35 +204,38 @@ void UiWindow::CreateControls(HWND hwnd) {
     lblNametag_ = MakeCtrl(0, L"STATIC", L"", 0, 24, 212, 120, 20, hwnd, 0, font_, selfModule_);
     cmbNametag_ = MakeCtrl(0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, 150, 209, 280, 120, hwnd, kIdNametag, font_, selfModule_);
 
-    chkGhosts_ = MakeCtrl(0, L"BUTTON", L"", BS_AUTOCHECKBOX | WS_TABSTOP, 24, 244, 190, 22, hwnd, kIdGhosts, font_, selfModule_);
-    chkLoopback_ = MakeCtrl(0, L"BUTTON", L"", BS_AUTOCHECKBOX | WS_TABSTOP, 218, 244, 214, 22, hwnd, kIdLoopback, font_, selfModule_);
+    lblProgMode_ = MakeCtrl(0, L"STATIC", L"", 0, 24, 242, 120, 20, hwnd, 0, font_, selfModule_);
+    cmbProgMode_ = MakeCtrl(0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, 150, 239, 280, 120, hwnd, kIdProgMode, font_, selfModule_);
 
-    lblLang_ = MakeCtrl(0, L"STATIC", L"", 0, 24, 274, 120, 20, hwnd, 0, font_, selfModule_);
-    cmbLang_ = MakeCtrl(0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, 150, 271, 280, 120, hwnd, kIdLang, font_, selfModule_);
+    chkGhosts_ = MakeCtrl(0, L"BUTTON", L"", BS_AUTOCHECKBOX | WS_TABSTOP, 24, 274, 190, 22, hwnd, kIdGhosts, font_, selfModule_);
+    chkLoopback_ = MakeCtrl(0, L"BUTTON", L"", BS_AUTOCHECKBOX | WS_TABSTOP, 218, 274, 214, 22, hwnd, kIdLoopback, font_, selfModule_);
+
+    lblLang_ = MakeCtrl(0, L"STATIC", L"", 0, 24, 304, 120, 20, hwnd, 0, font_, selfModule_);
+    cmbLang_ = MakeCtrl(0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, 150, 301, 280, 120, hwnd, kIdLang, font_, selfModule_);
 
     // Hotkeys group
-    grpHk_ = MakeCtrl(0, L"BUTTON", L"", BS_GROUPBOX, 12, 316, 430, 192, hwnd, 0, font_, selfModule_);
-    lblHkPanel_ = MakeCtrl(0, L"STATIC", L"", 0, 24, 340, 150, 20, hwnd, 0, font_, selfModule_);
-    edtHkPanel_ = MakeCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 180, 337, 250, 22, hwnd, kIdHkPanel, font_, selfModule_);
-    lblHkGhosts_ = MakeCtrl(0, L"STATIC", L"", 0, 24, 366, 150, 20, hwnd, 0, font_, selfModule_);
-    edtHkGhosts_ = MakeCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 180, 363, 250, 22, hwnd, kIdHkGhosts, font_, selfModule_);
-    lblHkNametags_ = MakeCtrl(0, L"STATIC", L"", 0, 24, 392, 150, 20, hwnd, 0, font_, selfModule_);
-    edtHkNametags_ = MakeCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 180, 389, 250, 22, hwnd, kIdHkNametags, font_, selfModule_);
-    lblHkLobby_ = MakeCtrl(0, L"STATIC", L"", 0, 24, 418, 150, 20, hwnd, 0, font_, selfModule_);
-    edtHkLobby_ = MakeCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 180, 415, 250, 22, hwnd, kIdHkLobby, font_, selfModule_);
-    lblHkFinish_ = MakeCtrl(0, L"STATIC", L"", 0, 24, 444, 150, 20, hwnd, 0, font_, selfModule_);
-    edtHkFinish_ = MakeCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 180, 441, 250, 22, hwnd, kIdHkFinish, font_, selfModule_);
-    lblHkProgress_ = MakeCtrl(0, L"STATIC", L"", 0, 24, 470, 150, 20, hwnd, 0, font_, selfModule_);
-    edtHkProgress_ = MakeCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 180, 467, 250, 22, hwnd, kIdHkProgress, font_, selfModule_);
+    grpHk_ = MakeCtrl(0, L"BUTTON", L"", BS_GROUPBOX, 12, 346, 430, 192, hwnd, 0, font_, selfModule_);
+    lblHkPanel_ = MakeCtrl(0, L"STATIC", L"", 0, 24, 370, 150, 20, hwnd, 0, font_, selfModule_);
+    edtHkPanel_ = MakeCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 180, 367, 250, 22, hwnd, kIdHkPanel, font_, selfModule_);
+    lblHkGhosts_ = MakeCtrl(0, L"STATIC", L"", 0, 24, 396, 150, 20, hwnd, 0, font_, selfModule_);
+    edtHkGhosts_ = MakeCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 180, 393, 250, 22, hwnd, kIdHkGhosts, font_, selfModule_);
+    lblHkNametags_ = MakeCtrl(0, L"STATIC", L"", 0, 24, 422, 150, 20, hwnd, 0, font_, selfModule_);
+    edtHkNametags_ = MakeCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 180, 419, 250, 22, hwnd, kIdHkNametags, font_, selfModule_);
+    lblHkLobby_ = MakeCtrl(0, L"STATIC", L"", 0, 24, 448, 150, 20, hwnd, 0, font_, selfModule_);
+    edtHkLobby_ = MakeCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 180, 445, 250, 22, hwnd, kIdHkLobby, font_, selfModule_);
+    lblHkFinish_ = MakeCtrl(0, L"STATIC", L"", 0, 24, 474, 150, 20, hwnd, 0, font_, selfModule_);
+    edtHkFinish_ = MakeCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 180, 471, 250, 22, hwnd, kIdHkFinish, font_, selfModule_);
+    lblHkProgress_ = MakeCtrl(0, L"STATIC", L"", 0, 24, 500, 150, 20, hwnd, 0, font_, selfModule_);
+    edtHkProgress_ = MakeCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 180, 497, 250, 22, hwnd, kIdHkProgress, font_, selfModule_);
 
-    lblHkHint_ = MakeCtrl(0, L"STATIC", L"", 0, 14, 514, 426, 18, hwnd, 0, font_, selfModule_);
+    lblHkHint_ = MakeCtrl(0, L"STATIC", L"", 0, 14, 544, 426, 18, hwnd, 0, font_, selfModule_);
 
     // Buttons & status
-    btnConnect_ = MakeCtrl(0, L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 14, 536, 120, 28, hwnd, kIdConnect, font_, selfModule_);
-    btnSave_ = MakeCtrl(0, L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 142, 536, 102, 28, hwnd, kIdSave, font_, selfModule_);
-    btnLobby_ = MakeCtrl(0, L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 252, 536, 96, 28, hwnd, kIdLobby, font_, selfModule_);
-    btnHide_ = MakeCtrl(0, L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 356, 536, 84, 28, hwnd, kIdHide, font_, selfModule_);
-    lblStatus_ = MakeCtrl(0, L"STATIC", L"", 0, 14, 570, 428, 22, hwnd, 0, font_, selfModule_);
+    btnConnect_ = MakeCtrl(0, L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 14, 566, 120, 28, hwnd, kIdConnect, font_, selfModule_);
+    btnSave_ = MakeCtrl(0, L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 142, 566, 102, 28, hwnd, kIdSave, font_, selfModule_);
+    btnLobby_ = MakeCtrl(0, L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 252, 566, 96, 28, hwnd, kIdLobby, font_, selfModule_);
+    btnHide_ = MakeCtrl(0, L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 356, 566, 84, 28, hwnd, kIdHide, font_, selfModule_);
+    lblStatus_ = MakeCtrl(0, L"STATIC", L"", 0, 14, 600, 428, 22, hwnd, 0, font_, selfModule_);
 
     ApplyLanguage();
     PopulateFromConfig();
@@ -242,6 +246,7 @@ void UiWindow::ApplyLanguage() {
     AcquireSRWLockShared(&cfgLock_);
     const LanguageMode lang = cfg_.language;
     const int nm = static_cast<int>(cfg_.nametagMode);
+    const int pm = static_cast<int>(cfg_.progressOverlayMode);
     ReleaseSRWLockShared(&cfgLock_);
 
     const UiStrings& s = GetStrings(lang);
@@ -256,6 +261,7 @@ void UiWindow::ApplyLanguage() {
     SetTextW(grpDisp_, s.grpDisplay);
     SetTextW(lblOpacity_, s.lblOpacity);
     SetTextW(lblNametag_, s.lblNametagMode);
+    SetTextW(lblProgMode_, s.lblProgOverlayMode);
     SetTextW(chkGhosts_, s.chkGhostsEnabled);
     SetTextW(chkLoopback_, s.chkLoopback);
     SetTextW(lblLang_, s.lblLanguage);
@@ -276,6 +282,11 @@ void UiWindow::ApplyLanguage() {
     SendMessageW(cmbNametag_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(s.nmWithin100));
     SendMessageW(cmbNametag_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(s.nmAlways));
     SendMessageW(cmbNametag_, CB_SETCURSEL, nm, 0);
+
+    SendMessageW(cmbProgMode_, CB_RESETCONTENT, 0, 0);
+    SendMessageW(cmbProgMode_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(s.pmHold));
+    SendMessageW(cmbProgMode_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(s.pmAlwaysBottomRight));
+    SendMessageW(cmbProgMode_, CB_SETCURSEL, pm, 0);
 
     SendMessageW(cmbLang_, CB_RESETCONTENT, 0, 0);
     SendMessageW(cmbLang_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(s.langAuto));
@@ -304,6 +315,7 @@ void UiWindow::PopulateFromConfig() {
     std::swprintf(opBuf, 16, L"%d%%", c.opacityPercent);
     SetTextW(lblOpacityVal_, opBuf);
     SendMessageW(cmbNametag_, CB_SETCURSEL, static_cast<int>(c.nametagMode), 0);
+    SendMessageW(cmbProgMode_, CB_SETCURSEL, static_cast<int>(c.progressOverlayMode), 0);
     SendMessageW(chkGhosts_, BM_SETCHECK, c.ghostsEnabled ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(chkLoopback_, BM_SETCHECK, c.loopbackEnabled ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(cmbLang_, CB_SETCURSEL, static_cast<int>(c.language), 0);
@@ -345,6 +357,10 @@ bool UiWindow::ReadControlsToConfig(ClientConfig& out, std::wstring& errMsg) {
     const LRESULT nmIdx = SendMessageW(cmbNametag_, CB_GETCURSEL, 0, 0);
     if (nmIdx >= 0 && nmIdx <= 2)
         out.nametagMode = static_cast<NametagMode>(nmIdx);
+
+    const LRESULT pmIdx = SendMessageW(cmbProgMode_, CB_GETCURSEL, 0, 0);
+    if (pmIdx >= 0 && pmIdx <= 1)
+        out.progressOverlayMode = static_cast<ProgressOverlayMode>(pmIdx);
 
     out.ghostsEnabled = (SendMessageW(chkGhosts_, BM_GETCHECK, 0, 0) == BST_CHECKED);
     out.loopbackEnabled = (SendMessageW(chkLoopback_, BM_GETCHECK, 0, 0) == BST_CHECKED);
@@ -486,11 +502,14 @@ LRESULT CALLBACK UiWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
                     self->cb_.onConfigChanged(updated);
                 return 0;
             }
-            if ((id == kIdNametag || id == kIdSkin) && code == CBN_SELCHANGE) {
+            if ((id == kIdNametag || id == kIdProgMode || id == kIdSkin) && code == CBN_SELCHANGE) {
                 AcquireSRWLockExclusive(&self->cfgLock_);
                 const LRESULT nmIdx = SendMessageW(self->cmbNametag_, CB_GETCURSEL, 0, 0);
                 if (nmIdx >= 0 && nmIdx <= 2)
                     self->cfg_.nametagMode = static_cast<NametagMode>(nmIdx);
+                const LRESULT pmIdx = SendMessageW(self->cmbProgMode_, CB_GETCURSEL, 0, 0);
+                if (pmIdx >= 0 && pmIdx <= 1)
+                    self->cfg_.progressOverlayMode = static_cast<ProgressOverlayMode>(pmIdx);
                 const LRESULT skinIdx = SendMessageW(self->cmbSkin_, CB_GETCURSEL, 0, 0);
                 if (skinIdx >= 0 && static_cast<size_t>(skinIdx) < kSkinCatalogCount)
                     self->cfg_.skinId = kSkinCatalog[skinIdx].id;

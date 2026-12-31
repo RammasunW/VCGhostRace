@@ -25,6 +25,9 @@ struct UiStrings {
     const wchar_t* nmHidden;
     const wchar_t* nmWithin100;
     const wchar_t* nmAlways;
+    const wchar_t* lblProgOverlayMode;
+    const wchar_t* pmHold;
+    const wchar_t* pmAlwaysBottomRight;
     const wchar_t* chkGhostsEnabled;
     const wchar_t* chkLoopback;
     const wchar_t* lblLanguage;
@@ -107,6 +110,9 @@ inline constexpr UiStrings kStringsEn = {
     L"Hidden behind walls",
     L"Behind walls within 100 units",
     L"Always visible anywhere",
+    L"Progress Overlay:",
+    L"Hold hotkey (default F5)",
+    L"Always shown (bottom-right)",
     L"Show ghosts",
     L"Local loopback self-ghost (solo test)",
     L"Language:",
@@ -187,6 +193,9 @@ inline constexpr UiStrings kStringsZhCN = {
     L"被墙体遮挡时隐藏",
     L"100 单位内可穿墙显示",
     L"任意距离始终显示",
+    L"进度浮窗模式：",
+    L"按住快捷键显示（默认 F5）",
+    L"始终显示（右下角小字）",
     L"显示幽灵",
     L"本地回环测试幽灵（单人测试用）",
     L"界面语言：",

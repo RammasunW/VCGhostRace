@@ -59,6 +59,7 @@ private:
     HWND lblNick_ = nullptr, edtNick_ = nullptr, lblSkin_ = nullptr, cmbSkin_ = nullptr;
     HWND grpDisp_ = nullptr, lblOpacity_ = nullptr, sldOpacity_ = nullptr, lblOpacityVal_ = nullptr;
     HWND lblNametag_ = nullptr, cmbNametag_ = nullptr, chkGhosts_ = nullptr, chkLoopback_ = nullptr;
+    HWND lblProgMode_ = nullptr, cmbProgMode_ = nullptr;
     HWND lblLang_ = nullptr, cmbLang_ = nullptr;
     HWND grpHk_ = nullptr, lblHkPanel_ = nullptr, edtHkPanel_ = nullptr;
     HWND lblHkGhosts_ = nullptr, edtHkGhosts_ = nullptr;
