@@ -589,11 +589,16 @@ void TestLiveServerRelay() {
     DrainUdp(c1);
     SendUdp(c2, srv, &bye2, sizeof(bye2));
     bool bobDq = false;
-    if (RecvPacketOfType(c1, PacketType::RaceState, buf, sizeof(buf), 800) > 0) {
-        const auto* rs = reinterpret_cast<const RaceStatePacket*>(buf);
-        const auto* row = findRow(*rs, "Bob");
-        if (row && static_cast<RaceRowStatus>(row->status) == RaceRowStatus::DQ)
-            bobDq = true;
+    const ULONGLONG dqDeadline = GetTickCount64() + 1000;
+    while (GetTickCount64() < dqDeadline) {
+        if (RecvPacketOfType(c1, PacketType::RaceState, buf, sizeof(buf), 400) > 0) {
+            const auto* rs = reinterpret_cast<const RaceStatePacket*>(buf);
+            const auto* row = findRow(*rs, "Bob");
+            if (row && static_cast<RaceRowStatus>(row->status) == RaceRowStatus::DQ) {
+                bobDq = true;
+                break;
+            }
+        }
     }
     Check(bobDq, "InProgress player becomes DQ on disconnect");
 

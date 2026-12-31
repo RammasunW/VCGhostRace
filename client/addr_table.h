@@ -42,6 +42,8 @@ struct AddrTable {
 
     // Globals
     DWORD gGameState;
+    DWORD screenWidth;
+    DWORD screenHeight;
     DWORD currArea;
     DWORD cutsceneRunning;
     DWORD replayMode;
@@ -147,6 +149,8 @@ inline constexpr AddrTable kAddrJP = {
 
     // Globals
     0x009B2F18u, // gGameState
+    0x009B18F4u, // RsGlobal.maximumWidth
+    0x009B18F8u, // RsGlobal.maximumHeight
     0x00975818u, // CGame::currArea
     0x00A0DAC2u, // CCutsceneMgr::ms_running
     0x00A0DB06u, // CReplay::Mode (0 = record, 1 = playback)

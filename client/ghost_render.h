@@ -69,7 +69,10 @@ private:
     bool hasPreReplaySample_ = false;
     bool startSeqInitialized_ = false;
     uint32_t lastSeenStartSeq_ = 0;
+    bool pendingNewGame_ = false;
+    uint64_t pendingNewGameMs_ = 0;
     uint64_t goBannerUntilMs_ = 0;
+    bool pendingGoAfterSpawn_ = false;
     int8_t prevWbState_ = 0;
     std::string lastMissionTitle_;
     uint64_t lastMissionSentMs_ = 0;

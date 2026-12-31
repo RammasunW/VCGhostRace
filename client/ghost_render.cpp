@@ -627,12 +627,17 @@ void GhostRenderer::ProcessRaceAndLocalEvents(uint64_t nowMs) {
     const NetStatus netSt = net_->GetStatus();
     if (netSt.state != ConnState::Connected) {
         startSeqInitialized_ = false;
+        pendingNewGame_ = false;
+        pendingGoAfterSpawn_ = false;
         prevWbState_ = 0;
         lastMissionTitle_.clear();
         return;
     }
 
     // 1. Auto-start New Game on server countdown completion (works from ANY menu page or in-game).
+    // IMPORTANT: Never set m_bWantToRestart=1 while m_bMenuActive==1 inside DrawFonts!
+    // Doing so exits win.cpp's loop before CMenuManager::SwitchMenuOnAndOff() runs, leaving
+    // m_bMenuActive=1 and UserPause=1 stuck on the loading screen after InitialiseGame().
     const RaceStateView rs = net_->GetRaceState(nowMs);
     if (rs.valid) {
         if (!startSeqInitialized_) {
@@ -640,20 +645,54 @@ void GhostRenderer::ProcessRaceAndLocalEvents(uint64_t nowMs) {
             lastSeenStartSeq_ = rs.startSeq;
         } else if (rs.startSeq > lastSeenStartSeq_) {
             lastSeenStartSeq_ = rs.startSeq;
+            pendingNewGame_ = true;
+            pendingNewGameMs_ = nowMs;
             goBannerUntilMs_ = nowMs + 1600u;
-            *reinterpret_cast<uint8_t*>(addr_->menuManager + offsets::kMenuWantToLoad) = 0;
-            *reinterpret_cast<uint8_t*>(addr_->menuManager + offsets::kMenuWantToRestart) = 1;
-            if (*reinterpret_cast<const uint8_t*>(addr_->menuManager + offsets::kMenuActive) != 0) {
-                *reinterpret_cast<uint8_t*>(addr_->menuManager + offsets::kMenuShutDownReq) = 1;
-            }
+            pendingGoAfterSpawn_ = true;
             if (logFn_)
-                logFn_("RaceStart: triggered New Game from server countdown.");
+                logFn_("RaceStart: countdown finished, requesting clean menu close & New Game.");
+        }
+    }
+
+    if (pendingNewGame_) {
+        auto* wantToLoad = reinterpret_cast<uint8_t*>(addr_->menuManager + offsets::kMenuWantToLoad);
+        auto* wantToRestart = reinterpret_cast<uint8_t*>(addr_->menuManager + offsets::kMenuWantToRestart);
+        auto* shutDownReq = reinterpret_cast<uint8_t*>(addr_->menuManager + offsets::kMenuShutDownReq);
+        auto* menuActive = reinterpret_cast<uint8_t*>(addr_->menuManager + offsets::kMenuActive);
+
+        *wantToLoad = 0;
+        if (*menuActive != 0) {
+            // Step 1: ask CMenuManager::Process() -> SwitchMenuOnAndOff() to cleanly close menu on next frame.
+            *shutDownReq = 1;
+            if ((nowMs - pendingNewGameMs_) > 2000u) {
+                // Safety fallback if camera fade/widescreen blocked SwitchMenuOnAndOff for >2s.
+                *menuActive = 0;
+                *shutDownReq = 0;
+                *reinterpret_cast<uint8_t*>(addr_->timerUserPause) = 0;
+                if (logFn_)
+                    logFn_("RaceStart: menu close timed out; clearing menuActive fallback.");
+            }
+        } else {
+            // Step 2: menu is cleanly closed (or player was in-game); trigger New Game restart cleanly.
+            *shutDownReq = 0;
+            *wantToRestart = 1;
+            pendingNewGame_ = false;
+            goBannerUntilMs_ = 0;
+            if (logFn_)
+                logFn_("RaceStart: menu closed, launched New Game (m_bWantToRestart=1).");
         }
     }
 
     const int32_t gameState = *reinterpret_cast<const int32_t*>(addr_->gGameState);
     if (gameState != addr_->playingGameState)
         return;
+
+    if (pendingGoAfterSpawn_ && !pendingNewGame_ &&
+        *reinterpret_cast<const uint8_t*>(addr_->menuManager + offsets::kMenuActive) == 0 &&
+        *reinterpret_cast<const uint8_t*>(addr_->cutsceneRunning) == 0) {
+        pendingGoAfterSpawn_ = false;
+        goBannerUntilMs_ = nowMs + 1600u;
+    }
 
     // 2. Wasted / Busted edge detection on local player (CWorld::Players[0].m_WBState).
     const int8_t wbState = *reinterpret_cast<const int8_t*>(addr_->players + offsets::kPlayerWbState);
@@ -733,13 +772,22 @@ void GhostRenderer::DrawCountdownAndTimer(uint64_t nowMs, bool inGameplay) {
     auto setAlphaFade = reinterpret_cast<FontFloatFn>(addr_->fontSetAlphaFade);
     auto printW = reinterpret_cast<FontPrintFn>(addr_->fontPrintStringW);
 
+    int32_t resW = *reinterpret_cast<const int32_t*>(addr_->screenWidth);
+    int32_t resH = *reinterpret_cast<const int32_t*>(addr_->screenHeight);
+    if (resW < 320 || resW > 7680) resW = 640;
+    if (resH < 200 || resH > 4320) resH = 448;
+    const float sw = static_cast<float>(resW);
+    const float sh = static_cast<float>(resH);
+    const float fx = sw / 640.0f;
+    const float fy = sh / 448.0f;
+
     setFontStyle(1);
     setPropOn();
     setBgOff();
     setJustifyOff();
     setRightJustifyOff();
     setCentreOn();
-    setCentreSize(640.0f);
+    setCentreSize(sw);
     setAlphaFade(255.0f);
     setDropShadow(2);
     const CRGBA shadow{ 0, 0, 0, 235 };
@@ -759,17 +807,17 @@ void GhostRenderer::DrawCountdownAndTimer(uint64_t nowMs, bool inGameplay) {
         char cbuf[16] = {};
         std::snprintf(cbuf, sizeof(cbuf), "%u", secs);
         const CRGBA col = (secs <= 3) ? CRGBA{ 255, 90, 90, 255 } : CRGBA{ 255, 225, 80, 255 };
-        printAsciiCenter(320.0f, 150.0f, 2.2f, 4.2f, col, cbuf);
+        printAsciiCenter(sw * 0.5f, sh * 0.34f, 2.0f * fx, 3.8f * fy, col, cbuf);
     } else if (showGo) {
         const CRGBA col{ 80, 255, 130, 255 };
-        printAsciiCenter(320.0f, 150.0f, 2.2f, 4.2f, col, "GO!");
+        printAsciiCenter(sw * 0.5f, sh * 0.34f, 2.0f * fx, 3.8f * fy, col, "GO!");
     }
 
     if (showTimer) {
         char tbuf[24] = {};
         FormatRaceTimeMs(rs.elapsedMs, tbuf);
         const CRGBA col{ 245, 245, 255, 235 };
-        printAsciiCenter(320.0f, 14.0f, 0.72f, 1.40f, col, tbuf);
+        printAsciiCenter(sw * 0.5f, sh * 0.03f, 0.72f * fx, 1.40f * fy, col, tbuf);
     }
 
     std::memcpy(detailsPtr, savedDetails, sizeof(savedDetails));
