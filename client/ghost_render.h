@@ -17,6 +17,7 @@ public:
     void CycleNametagMode(ClientConfig& outUpdated);
     void ToggleGhosts(ClientConfig& outUpdated);
     void SetBeforeQuitCallback(void(*cb)()) { beforeQuitCb_ = cb; }
+    void SetProgressOverlayHeld(bool held) { progressOverlayHeld_.store(held); }
     bool VerifyRequiredSignatures(const AddrTable& a) const;
 
 private:
@@ -33,6 +34,7 @@ private:
     void SampleLocalPlayer(uint64_t nowMs);
     void ProcessRaceAndLocalEvents(uint64_t nowMs);
     void DrawCountdownAndTimer(uint64_t nowMs, bool inGameplay);
+    void DrawProgressOverlay(uint64_t nowMs);
 
     const AddrTable* addr_ = nullptr;
     NetClient* net_ = nullptr;
@@ -73,6 +75,7 @@ private:
     uint64_t pendingNewGameMs_ = 0;
     uint64_t goBannerUntilMs_ = 0;
     bool pendingGoAfterSpawn_ = false;
+    std::atomic<bool> progressOverlayHeld_{ false };
     int8_t prevWbState_ = 0;
     std::vector<uint64_t> missionHashes_;
     uintptr_t lastMissionScriptPtr_ = 0;

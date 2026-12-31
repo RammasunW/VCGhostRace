@@ -152,6 +152,21 @@ void TestValidationAndNickname() {
               FindMissionIndexByHash(mHashes, mHashes[3]) == 3,
             "Mission hash index 3 maps uniquely to The Party");
     }
+
+    // Live INTL 1.0 main.scm mission hash check (read-only).
+    std::vector<uint64_t> enHashes;
+    if (LoadMainScmMissionHashes(L"E:\\GTAVCen", enHashes)) {
+        Check(enHashes.size() == kVcMissionCount + 1, "INTL main.scm loaded 97 mission script hashes");
+        bool allUnique = true;
+        for (size_t i = 0; i < enHashes.size(); ++i) {
+            for (size_t j = i + 1; j < enHashes.size(); ++j) {
+                if (enHashes[i] == enHashes[j]) allUnique = false;
+            }
+        }
+        Check(allUnique, "All 97 INTL main.scm 256B mission hashes are unique");
+        Check(FindMissionIndexByHash(enHashes, enHashes[3]) == 3,
+            "INTL mission hash index 3 maps uniquely to The Party");
+    }
 }
 
 void TestHotkeys() {
@@ -573,6 +588,58 @@ void TestLiveServerRelay() {
         }
     }
     Check(aliceFinishedAgain, "Third ToggleFinish re-records Alice finish time");
+
+    // Bob reports starting "The Party" during Running -> scoreboard row currentMission updates.
+    LobbyEventPacket bobMission{};
+    bobMission.header = MakeHeader(PacketType::LobbyEvent);
+    bobMission.slotId = slot2;
+    bobMission.kind = static_cast<uint8_t>(LobbyEventKind::MissionStart);
+    bobMission.sessionNonce = 0xBBB2u;
+    SanitizeLobbyText("The Party", bobMission.text);
+    DrainUdp(c1);
+    SendUdp(c2, srv, &bobMission, sizeof(bobMission));
+    bool bobMissionShown = false;
+    if (RecvPacketOfType(c1, PacketType::RaceState, buf, sizeof(buf), 800) > 0) {
+        const auto* rs = reinterpret_cast<const RaceStatePacket*>(buf);
+        const auto* row = findRow(*rs, "Bob");
+        if (row && std::strcmp(row->currentMission, "The Party") == 0)
+            bobMissionShown = true;
+    }
+    Check(bobMissionShown, "MissionStart during race updates scoreboard currentMission");
+
+    // Bob also finishes -> all connected players Finished -> universal timer pauses.
+    RaceCommandPacket finBob{};
+    finBob.header = MakeHeader(PacketType::RaceCommand);
+    finBob.slotId = slot2;
+    finBob.cmd = static_cast<uint8_t>(RaceCmdKind::ToggleFinish);
+    finBob.sessionNonce = 0xBBB2u;
+    DrainUdp(c1);
+    SendUdp(c2, srv, &finBob, sizeof(finBob));
+    bool timerPaused = false;
+    uint32_t pausedAt = 0;
+    if (RecvPacketOfType(c1, PacketType::RaceState, buf, sizeof(buf), 800) > 0) {
+        const auto* rs = reinterpret_cast<const RaceStatePacket*>(buf);
+        if ((rs->flags & kRaceStateFlagTimerPaused) != 0 && rs->elapsedMs >= aliceTime) {
+            timerPaused = true;
+            pausedAt = rs->elapsedMs;
+        }
+    }
+    Check(timerPaused, "Universal timer pauses when all connected players finish");
+
+    // Bob undoes finish -> universal timer resumes and Bob returns to InProgress (keeping mission).
+    DrainUdp(c1);
+    SendUdp(c2, srv, &finBob, sizeof(finBob));
+    bool timerResumed = false;
+    if (RecvPacketOfType(c1, PacketType::RaceState, buf, sizeof(buf), 800) > 0) {
+        const auto* rs = reinterpret_cast<const RaceStatePacket*>(buf);
+        const auto* row = findRow(*rs, "Bob");
+        if ((rs->flags & kRaceStateFlagTimerPaused) == 0 && rs->elapsedMs >= pausedAt &&
+            row && static_cast<RaceRowStatus>(row->status) == RaceRowStatus::InProgress &&
+            std::strcmp(row->currentMission, "The Party") == 0) {
+            timerResumed = true;
+        }
+    }
+    Check(timerResumed, "UndoFinish unpauses timer and preserves currentMission");
 
     // Alice (Finished) and Bob (InProgress) disconnect -> Alice keeps time, Bob becomes DQ.
     GoodbyePacket bye1{};

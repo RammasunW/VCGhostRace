@@ -65,6 +65,7 @@ private:
     HWND lblHkNametags_ = nullptr, edtHkNametags_ = nullptr;
     HWND lblHkLobby_ = nullptr, edtHkLobby_ = nullptr;
     HWND lblHkFinish_ = nullptr, edtHkFinish_ = nullptr;
+    HWND lblHkProgress_ = nullptr, edtHkProgress_ = nullptr;
     HWND lblHkHint_ = nullptr;
     HWND btnConnect_ = nullptr, btnSave_ = nullptr, btnLobby_ = nullptr, btnHide_ = nullptr;
     HWND lblStatus_ = nullptr;

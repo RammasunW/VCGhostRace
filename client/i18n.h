@@ -37,6 +37,7 @@ struct UiStrings {
     const wchar_t* lblHkNametags;
     const wchar_t* lblHkLobby;
     const wchar_t* lblHkFinish;
+    const wchar_t* lblHkProgress;
     const wchar_t* btnConnect;
     const wchar_t* btnDisconnect;
     const wchar_t* btnSave;
@@ -59,6 +60,7 @@ struct UiStrings {
     const wchar_t* lobbyPhaseIdle;
     const wchar_t* lobbyPhaseCountdownFmt;
     const wchar_t* lobbyPhaseRunningFmt;
+    const wchar_t* lobbyPhasePausedSuffix;
     const wchar_t* lobbyPhaseOffline;
     const wchar_t* lobbyHostTag;
     const wchar_t* lobbyHeaderScore;
@@ -94,7 +96,7 @@ struct UiStrings {
 
 inline constexpr UiStrings kStringsEn = {
     L"VCGhostRace — Settings & Connection",
-    L"Connection (JP 2004)",
+    L"Connection (JP / INTL 1.0)",
     L"Server IP / Host:",
     L"UDP Port:",
     L"Nickname (ASCII):",
@@ -117,6 +119,7 @@ inline constexpr UiStrings kStringsEn = {
     L"Cycle nametag mode:",
     L"Lobby / scoreboard:",
     L"Finish / undo run:",
+    L"Progress overlay (hold):",
     L"Connect",
     L"Disconnect",
     L"Save INI",
@@ -138,6 +141,7 @@ inline constexpr UiStrings kStringsEn = {
     L"Lobby (waiting for everyone to Ready)",
     L"Starting new game in %u...",
     L"Race in progress | Time: %S",
+    L" (PAUSED)",
     L"Disconnected — connect in Settings (F8).",
     L" [HOST]",
     L"Name\tTime",
@@ -172,7 +176,7 @@ inline constexpr UiStrings kStringsEn = {
 
 inline constexpr UiStrings kStringsZhCN = {
     L"VCGhostRace — 设置与连接",
-    L"连接设置（日版 JP）",
+    L"连接设置（日版 JP / 国际版 INTL 1.0）",
     L"服务器 IP / 域名：",
     L"UDP 端口：",
     L"昵称（ASCII 英文）：",
@@ -195,6 +199,7 @@ inline constexpr UiStrings kStringsZhCN = {
     L"切换昵称模式：",
     L"大厅/计分板：",
     L"完赛/撤销完赛：",
+    L"进度浮窗（按住）：",
     L"连接",
     L"断开",
     L"保存配置",
@@ -216,6 +221,7 @@ inline constexpr UiStrings kStringsZhCN = {
     L"大厅（等待所有玩家准备）",
     L"倒计时 %u 秒后开始新游戏...",
     L"比赛进行中 | 用时：%S",
+    L"（已暂停）",
     L"未连接 — 请先在设置面板（F8）连接服务器。",
     L" [房主]",
     L"Name\tTime",

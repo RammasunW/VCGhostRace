@@ -128,6 +128,7 @@ struct PeerSlot {
 
 struct ScoreboardEntry {
     char nickname[vcgr::kNicknameBufSize] = {};
+    char currentMission[vcgr::kMissionBufSize] = {};
     uint8_t slotId = vcgr::kInvalidSlot;
     vcgr::RaceRowStatus status = vcgr::RaceRowStatus::NotReady;
     bool connected = false;
@@ -142,6 +143,8 @@ struct RaceManager {
     uint32_t startSeq = 0;
     ULONGLONG countdownStartMs = 0;
     ULONGLONG raceStartMs = 0;
+    bool timerPaused = false;
+    uint32_t pausedElapsedMs = 0;
     std::vector<ScoreboardEntry> entries;
     ULONGLONG lastBroadcastMs = 0;
 };
@@ -306,6 +309,32 @@ void CountResetVotes(const RaceManager& race, uint32_t& outYes, uint32_t& outTot
     }
 }
 
+void UpdateTimerPauseState(RaceManager& race) {
+    if (race.phase != vcgr::RacePhase::Running) {
+        race.timerPaused = false;
+        race.pausedElapsedMs = 0;
+        return;
+    }
+    size_t connected = 0;
+    size_t finished = 0;
+    uint32_t maxFinish = 0;
+    for (const ScoreboardEntry& e : race.entries) {
+        if (!e.connected) continue;
+        ++connected;
+        if (e.status == vcgr::RaceRowStatus::Finished) {
+            ++finished;
+            if (e.finishTimeMs > maxFinish)
+                maxFinish = e.finishTimeMs;
+        }
+    }
+    if (connected > 0 && finished == connected) {
+        race.timerPaused = true;
+        race.pausedElapsedMs = maxFinish;
+    } else {
+        race.timerPaused = false;
+    }
+}
+
 void SendRaceStateTo(SOCKET sock, const sockaddr_in& to, const RaceManager& race, ULONGLONG nowMs) {
     const uint32_t totalRows = static_cast<uint32_t>(race.entries.size());
     const uint8_t partCount = (totalRows == 0)
@@ -320,8 +349,12 @@ void SendRaceStateTo(SOCKET sock, const sockaddr_in& to, const RaceManager& race
             : static_cast<uint32_t>(vcgr::kCountdownDurationMs - elapsed);
     }
     uint32_t elapsedMs = 0;
-    if (race.phase == vcgr::RacePhase::Running && nowMs >= race.raceStartMs) {
-        elapsedMs = static_cast<uint32_t>(nowMs - race.raceStartMs);
+    if (race.phase == vcgr::RacePhase::Running) {
+        if (race.timerPaused) {
+            elapsedMs = race.pausedElapsedMs;
+        } else if (nowMs >= race.raceStartMs) {
+            elapsedMs = static_cast<uint32_t>(nowMs - race.raceStartMs);
+        }
     }
 
     uint32_t yesVotes = 0, totalVotes = 0;
@@ -332,7 +365,8 @@ void SendRaceStateTo(SOCKET sock, const sockaddr_in& to, const RaceManager& race
         pkt.header = vcgr::MakeHeader(vcgr::PacketType::RaceState);
         pkt.phase = static_cast<uint8_t>(race.phase);
         pkt.hostSlotId = race.hostSlotId;
-        pkt.flags = (yesVotes > 0) ? vcgr::kRaceStateFlagResetVoteActive : 0u;
+        pkt.flags = ((yesVotes > 0) ? vcgr::kRaceStateFlagResetVoteActive : 0u) |
+                    (race.timerPaused ? vcgr::kRaceStateFlagTimerPaused : 0u);
         pkt.partIndex = p;
         pkt.partCount = partCount;
         pkt.raceId = race.raceId;
@@ -354,6 +388,7 @@ void SendRaceStateTo(SOCKET sock, const sockaddr_in& to, const RaceManager& race
                       (e.votedReset ? vcgr::kRaceRowVotedReset : 0u);
             w.finishTimeMs = e.finishTimeMs;
             std::memcpy(w.nickname, e.nickname, sizeof(w.nickname));
+            std::memcpy(w.currentMission, e.currentMission, sizeof(w.currentMission));
         }
         SendTo(sock, to, &pkt, vcgr::ExpectedRaceStateSize(pkt.rowCount));
     }
@@ -374,6 +409,8 @@ void ResetRaceToLobby(SOCKET sock, const std::vector<PeerSlot>& slots,
     ++race.raceId;
     race.countdownStartMs = 0;
     race.raceStartMs = 0;
+    race.timerPaused = false;
+    race.pausedElapsedMs = 0;
     race.entries.clear();
     for (const PeerSlot& s : slots) {
         if (!s.active) continue;
@@ -424,6 +461,7 @@ void OnPlayerJoinedRace(SOCKET sock, const std::vector<PeerSlot>& slots,
         race.entries.push_back(e);
     }
 
+    UpdateTimerPauseState(race);
     BroadcastLobbyEvent(sock, slots, vcgr::LobbyEventKind::PlayerJoin, joined.slotId, joined.nickname);
     BroadcastRaceState(sock, slots, race, nowMs);
 }
@@ -458,6 +496,7 @@ void OnPlayerLeftRace(SOCKET sock, const std::vector<PeerSlot>& slots,
         }
     }
 
+    UpdateTimerPauseState(race);
     BroadcastLobbyEvent(sock, slots, vcgr::LobbyEventKind::PlayerLeave, leaving.slotId, leaving.nickname);
     BroadcastRaceState(sock, slots, race, nowMs);
 }
@@ -773,6 +812,7 @@ int main() {
                                     s.slotId, e->nickname);
                                 LogMsg(1, cfg.logLevel, "UNDO FINISH '%s'", e->nickname);
                             }
+                            UpdateTimerPauseState(race);
                             BroadcastRaceState(sock, slots, race, nowMs);
                         } else if (kind == vcgr::RaceCmdKind::RequestReset) {
                             if (s.slotId == race.hostSlotId) {
@@ -812,6 +852,12 @@ int main() {
                             char cleanText[vcgr::kLobbyTextBufSize] = {};
                             vcgr::SanitizeLobbyText(ev->text, cleanText);
                             BroadcastLobbyEvent(sock, slots, kind, s.slotId, s.nickname, 0, cleanText);
+                            if (kind == vcgr::LobbyEventKind::MissionStart && race.phase == vcgr::RacePhase::Running) {
+                                if (ScoreboardEntry* e = FindEntryBySlot(race, s.slotId)) {
+                                    vcgr::SanitizeMissionText(cleanText, e->currentMission);
+                                    BroadcastRaceState(sock, slots, race, nowMs);
+                                }
+                            }
                         }
                         break;
                     }
@@ -827,11 +873,14 @@ int main() {
             (nowMs - race.countdownStartMs) >= vcgr::kCountdownDurationMs) {
             race.phase = vcgr::RacePhase::Running;
             race.raceStartMs = nowMs;
+            race.timerPaused = false;
+            race.pausedElapsedMs = 0;
             ++race.startSeq;
             for (ScoreboardEntry& e : race.entries) {
                 e.status = e.connected ? vcgr::RaceRowStatus::InProgress : vcgr::RaceRowStatus::DQ;
                 e.finishTimeMs = 0;
                 e.votedReset = false;
+                e.currentMission[0] = '\0';
             }
             BroadcastLobbyEvent(sock, slots, vcgr::LobbyEventKind::RaceStart, vcgr::kInvalidSlot, "");
             BroadcastRaceState(sock, slots, race, nowMs);

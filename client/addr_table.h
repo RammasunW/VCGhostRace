@@ -40,6 +40,23 @@ struct AddrTable {
     DWORD callSiteDrawFontsPause;
     BYTE expectedCallDrawFontsPause[5];
 
+    // 8-byte function prologue signatures verified per executable version
+    BYTE sigGetIsLOSClear[8];
+    BYTE sigCalcScreenCoors[8];
+    BYTE sigFontPrintStringW[8];
+    BYTE sigRwRenderStateSet[8];
+    BYTE sigRwRenderStateGet[8];
+    BYTE sigRwIm3DTransform[8];
+    BYTE sigRwIm3DEnd[8];
+    BYTE sigRwIm3DRenderIndexedPrimitive[8];
+    BYTE sigRwStreamOpen[8];
+    BYTE sigRpClumpStreamRead[8];
+    BYTE sigRpClumpRender[8];
+    BYTE sigRpClumpDestroy[8];
+    BYTE sigRpHAnimFrameGetHierarchy[8];
+    BYTE sigRpSkinAtomicGetHAnimHierarchy[8];
+    BYTE sigGetFrameNodeName[8];
+
     // Globals
     DWORD gGameState;
     DWORD screenWidth;
@@ -150,6 +167,23 @@ inline constexpr AddrTable kAddrJP = {
     0x004A5662u, { 0xE8, 0x19, 0xB2, 0x0A, 0x00 },              // FrontendIdle -> CFont::DrawFonts
     0x004A5A5Du, { 0xE8, 0x1E, 0xAE, 0x0A, 0x00 },              // Idle (pause menu) -> CFont::DrawFonts
 
+    // Signatures (JP 2004)
+    { 0x53, 0x56, 0x57, 0x55, 0x81, 0xEC, 0x60, 0x02 }, // getIsLineOfSightClear
+    { 0x53, 0x56, 0x57, 0xD9, 0x05, 0x3C, 0x55, 0x97 }, // calcScreenCoors
+    { 0x53, 0x83, 0xEC, 0x10, 0x8B, 0x5C, 0x24, 0x20 }, // fontPrintStringW
+    { 0xA1, 0xC8, 0x40, 0x78, 0x00, 0x83, 0xEC, 0x08 }, // rwRenderStateSet
+    { 0x8B, 0x15, 0xC8, 0x40, 0x78, 0x00, 0xFF, 0x62 }, // rwRenderStateGet
+    { 0x8B, 0x44, 0x24, 0x08, 0x83, 0xEC, 0x08, 0x3D }, // rwIm3DTransform
+    { 0x8B, 0x15, 0x70, 0x73, 0x7F, 0x00, 0x56, 0x8B }, // rwIm3DEnd
+    { 0xA1, 0x70, 0x73, 0x7F, 0x00, 0x8B, 0x0D, 0xC8 }, // rwIm3DRenderIndexedPrimitive
+    { 0xA1, 0xC8, 0x40, 0x78, 0x00, 0x8B, 0x0D, 0x48 }, // rwStreamOpen
+    { 0x83, 0xEC, 0x38, 0x8D, 0x44, 0x24, 0x04, 0x8D }, // rpClumpStreamRead
+    { 0x8B, 0x44, 0x24, 0x04, 0x53, 0x55, 0x56, 0x8B }, // rpClumpRender
+    { 0x53, 0x55, 0x56, 0x8B, 0x74, 0x24, 0x10, 0x57 }, // rpClumpDestroy
+    { 0x8B, 0x44, 0x24, 0x04, 0x8B, 0x0D, 0x90, 0x10 }, // rpHAnimFrameGetHierarchy
+    { 0x8B, 0x44, 0x24, 0x04, 0x8B, 0x0D, 0xBC, 0x70 }, // rpSkinAtomicGetHAnimHierarchy
+    { 0x8B, 0x44, 0x24, 0x04, 0x03, 0x05, 0x70, 0xC4 }, // getFrameNodeName
+
     // Globals
     0x009B2F18u, // gGameState
     0x009B18F4u, // RsGlobal.maximumWidth
@@ -246,6 +280,133 @@ inline constexpr AddrTable kAddrJP = {
     0x00648980u, // RpSkinAtomicGetHAnimHierarchy
 };
 
+// Verified against E:\GTAVCen\gta-vc.exe (PE ts=0x504D6947, SizeOfImage=0x00614000).
+inline constexpr AddrTable kAddrINTL = {
+    GameVersion::INTL,
+    0x504D6947u,
+    0x00614000u,
+    9,
+
+    // Hooks
+    0x004A604Fu, 0x004A6510u, { 0xE8, 0xBC, 0x04, 0x00, 0x00 }, // Idle -> RenderEffects
+    0x004A64F8u, 0x00550250u, { 0xE8, 0x53, 0x9D, 0x0A, 0x00 }, // Render2dStuff -> CFont::DrawFonts
+    0x004A5B8Eu, 0x004A5110u, { 0xE8, 0x7D, 0xF5, 0xFF, 0xFF }, // AppEventHandler -> CGame::ShutdownRenderWare
+    0x004A5D42u, { 0xE8, 0x09, 0xA5, 0x0A, 0x00 },              // FrontendIdle -> CFont::DrawFonts
+    0x004A613Du, { 0xE8, 0x0E, 0xA1, 0x0A, 0x00 },              // Idle (pause menu) -> CFont::DrawFonts
+
+    // Signatures (INTL 1.0)
+    { 0x53, 0x56, 0x57, 0x55, 0x81, 0xEC, 0x60, 0x02 }, // getIsLineOfSightClear
+    { 0x53, 0x56, 0x57, 0xD9, 0x05, 0x34, 0x85, 0x97 }, // calcScreenCoors
+    { 0x53, 0x56, 0x57, 0x55, 0x83, 0xEC, 0x38, 0x8B }, // fontPrintStringW
+    { 0xA1, 0xC0, 0x70, 0x78, 0x00, 0x83, 0xEC, 0x08 }, // rwRenderStateSet
+    { 0x8B, 0x15, 0xC0, 0x70, 0x78, 0x00, 0xFF, 0x62 }, // rwRenderStateGet
+    { 0x8B, 0x44, 0x24, 0x08, 0x83, 0xEC, 0x08, 0x3D }, // rwIm3DTransform
+    { 0x8B, 0x15, 0x68, 0xA3, 0x7F, 0x00, 0x56, 0x8B }, // rwIm3DEnd
+    { 0xA1, 0x68, 0xA3, 0x7F, 0x00, 0x8B, 0x0D, 0xC0 }, // rwIm3DRenderIndexedPrimitive
+    { 0xA1, 0xC0, 0x70, 0x78, 0x00, 0x8B, 0x0D, 0x40 }, // rwStreamOpen
+    { 0x83, 0xEC, 0x38, 0x8D, 0x44, 0x24, 0x04, 0x8D }, // rpClumpStreamRead
+    { 0x8B, 0x44, 0x24, 0x04, 0x53, 0x55, 0x56, 0x8B }, // rpClumpRender
+    { 0x53, 0x55, 0x56, 0x8B, 0x74, 0x24, 0x10, 0x57 }, // rpClumpDestroy
+    { 0x8B, 0x44, 0x24, 0x04, 0x8B, 0x0D, 0x88, 0x40 }, // rpHAnimFrameGetHierarchy
+    { 0x8B, 0x44, 0x24, 0x04, 0x8B, 0x0D, 0xB4, 0xA0 }, // rpSkinAtomicGetHAnimHierarchy
+    { 0x8B, 0x44, 0x24, 0x04, 0x03, 0x05, 0x70, 0xF4 }, // getFrameNodeName
+
+    // Globals
+    0x009B5F08u, // gGameState (playing = 9)
+    0x009B48E4u, // RsGlobal.maximumWidth
+    0x009B48E8u, // RsGlobal.maximumHeight
+    0x00978810u, // CGame::currArea
+    0x00A10AB2u, // CCutsceneMgr::ms_running
+    0x00A10AF6u, // CReplay::Mode
+    0x00869630u, // FrontEndMenuManager (m_bMenuActive at +0x38)
+    0x00861010u, // CMessages::BIGMessages (unused after SCM watcher)
+    0x00858368u, // &CTheScripts::ScriptSpace[SIZE_MAIN_SCRIPT] (0x821280 + 0x370E8)
+    0x00975338u, // CTheScripts::pActiveScripts
+    0x00A10B7Au, // CTheScripts::bAlreadyRunningAMissionScript
+    0x0097F34Cu, // CWaterCannons::aCannons[3] (stride 0x19C)
+    0x00974B2Cu, // CTimer::m_snTimeInMilliseconds
+    0x00A10B36u, // CTimer::m_UserPause
+    0x00A10B76u, // CTimer::m_CodePause
+    0x0097F2ACu, // CPools::ms_pPedPool
+    0x00A0FDE4u, // CPools::ms_pVehiclePool
+    0x0094AD28u, // CWorld::Players
+    0x00A10AFBu, // CWorld::PlayerInFocus
+    0x0092D4C8u, // CModelInfo::ms_modelInfoPtrs
+    0x0094DDD0u, // CStreaming::ms_aInfoForModel
+    0x007870C0u, // RwEngineInstance
+    0x0078A0B4u, // RpSkin atomic plugin offset
+    0x00944088u, // RpHAnim frame plugin offset
+    0x0097F820u, // CFont::Details (0x97F820..0x97F87F)
+    0x007E46BCu, // TheCamera.m_matrix.pos (0x007E4688 + 0x34)
+    0x007E46FEu, // TheCamera.m_nActiveCam (+0x76)
+    0x007E4810u, // TheCamera.m_asCams[3] (+0x188, stride 0x1CC)
+
+    // Engine functions
+    0x004BC120u, // FindPlayerPed
+    0x004BC1E0u, // FindPlayerVehicle
+    0x004BC240u, // FindPlayerCoors
+    0x004DA560u, // CWorld::GetIsLineOfSightClear
+    0x005778B0u, // CSprite::CalcScreenCoors
+    0x00541120u, // CClumpModelInfo::GetFrameFromId
+    0x005411E0u, // CClumpModelInfo::FindFrameFromNameCB
+    0x00580600u, // GetFrameNodeName
+
+    // CFont
+    0x0054FF20u, // SetDropShadowPosition
+    0x0054FF30u, // SetDropColor
+    0x0054FFC0u, // SetAlphaFade
+    0x0054FFD0u, // SetRightJustifyWrap
+    0x0054FFE0u, // SetFontStyle
+    0x00550020u, // SetPropOn
+    0x00550040u, // SetRightJustifyOff
+    0x005500D0u, // SetBackgroundOff
+    0x00550100u, // SetCentreSize
+    0x005500F0u, // SetWrapx
+    0x00550110u, // SetCentreOff
+    0x00550120u, // SetCentreOn
+    0x00550140u, // SetJustifyOff
+    0x00550170u, // SetColor
+    0x00550230u, // SetScale
+    0x00550250u, // DrawFonts
+    0x00551040u, // PrintString(float, float, unsigned short*)
+
+    // RenderWare
+    0x006459C0u, // RwStreamOpen
+    0x006458F0u, // RwStreamClose
+    0x0064FAC0u, // RwStreamFindChunk
+    0x00649BA0u, // RwRenderStateSet
+    0x00649BF0u, // RwRenderStateGet
+    0x006582A0u, // RwD3D8SetRenderState
+    0x006582F0u, // RwD3D8GetRenderState
+    0x00649C00u, // RwIm2DRenderLine
+    0x00649C10u, // RwIm2DRenderPrimitive
+    0x0065AE90u, // RwIm3DTransform
+    0x0065AF60u, // RwIm3DEnd
+    0x0065AF90u, // RwIm3DRenderIndexedPrimitive
+    0x00644D00u, // RwFrameUpdateObjects
+    0x00644D80u, // RwFrameGetLTM
+    0x00645060u, // RwFrameForAllChildren
+    0x00644AA0u, // RwFrameCreate
+    0x006423C0u, // RpAtomicSetFrame
+    0x006437B0u, // RwMatrixUpdate
+    0x006436F0u, // RwMatrixOptimize
+    0x0061E710u, // RwTexDictionaryStreamRead
+    0x0064DD90u, // RwTexDictionaryDestroy
+    0x0064E100u, // RwTexDictionaryGetCurrent
+    0x0064E0E0u, // RwTexDictionarySetCurrent
+    0x00640CB0u, // RpClumpRender
+    0x00640D00u, // RpClumpForAllAtomics
+    0x00641430u, // RpClumpDestroy
+    0x00641A10u, // RpClumpStreamRead
+    0x0064CC90u, // RpGeometryForAllMaterials
+    0x00646370u, // RpHAnimHierarchyGetMatrixArray
+    0x00646380u, // RpHAnimFrameGetHierarchy
+    0x00646390u, // RpHAnimIDGetIndex
+    0x006463C0u, // RpHAnimHierarchyUpdateMatrices
+    0x00649930u, // RpSkinAtomicSetHAnimHierarchy
+    0x00649950u, // RpSkinAtomicGetHAnimHierarchy
+};
+
 // Shared entity offsets across JP and INTL 1.0 (verified against plugin-sdk plugin_vc).
 namespace offsets {
     inline constexpr size_t kEntityMatrixPos = 0x34;
@@ -326,6 +487,10 @@ inline const AddrTable* DetectGameAddrs() {
     if (pe->FileHeader.TimeDateStamp == kAddrJP.peTimestamp &&
         pe->OptionalHeader.SizeOfImage == kAddrJP.sizeOfImage) {
         return &kAddrJP;
+    }
+    if (pe->FileHeader.TimeDateStamp == kAddrINTL.peTimestamp &&
+        pe->OptionalHeader.SizeOfImage == kAddrINTL.sizeOfImage) {
+        return &kAddrINTL;
     }
     return nullptr;
 }

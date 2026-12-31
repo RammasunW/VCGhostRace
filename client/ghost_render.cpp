@@ -1,5 +1,6 @@
 #include "ghost_render.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -96,25 +97,25 @@ Vec3 ReadCameraPos(const AddrTable& a) {
 } // namespace
 
 bool GhostRenderer::VerifyRequiredSignatures(const AddrTable& a) const {
-    struct Check { DWORD addr; size_t len; BYTE bytes[8]; };
+    struct Check { DWORD addr; size_t len; const BYTE* bytes; };
     const Check checks[] = {
-        { a.callSiteRenderEffects, 5, { a.expectedCallRenderEffects[0], a.expectedCallRenderEffects[1], a.expectedCallRenderEffects[2], a.expectedCallRenderEffects[3], a.expectedCallRenderEffects[4] } },
-        { a.callSiteDrawFonts2d,   5, { a.expectedCallDrawFonts2d[0], a.expectedCallDrawFonts2d[1], a.expectedCallDrawFonts2d[2], a.expectedCallDrawFonts2d[3], a.expectedCallDrawFonts2d[4] } },
-        { a.getIsLineOfSightClear, 8, { 0x53, 0x56, 0x57, 0x55, 0x81, 0xEC, 0x60, 0x02 } },
-        { a.calcScreenCoors,       8, { 0x53, 0x56, 0x57, 0xD9, 0x05, 0x3C, 0x55, 0x97 } },
-        { a.fontPrintStringW,      8, { 0x53, 0x83, 0xEC, 0x10, 0x8B, 0x5C, 0x24, 0x20 } },
-        { a.rwRenderStateSet,      8, { 0xA1, 0xC8, 0x40, 0x78, 0x00, 0x83, 0xEC, 0x08 } },
-        { a.rwRenderStateGet,      8, { 0x8B, 0x15, 0xC8, 0x40, 0x78, 0x00, 0xFF, 0x62 } },
-        { a.rwIm3DTransform,       8, { 0x8B, 0x44, 0x24, 0x08, 0x83, 0xEC, 0x08, 0x3D } },
-        { a.rwIm3DEnd,             8, { 0x8B, 0x15, 0x70, 0x73, 0x7F, 0x00, 0x56, 0x8B } },
-        { a.rwIm3DRenderIndexedPrimitive, 8, { 0xA1, 0x70, 0x73, 0x7F, 0x00, 0x8B, 0x0D, 0xC8 } },
-        { a.rwStreamOpen,          8, { 0xA1, 0xC8, 0x40, 0x78, 0x00, 0x8B, 0x0D, 0x48 } },
-        { a.rpClumpStreamRead,     8, { 0x83, 0xEC, 0x38, 0x8D, 0x44, 0x24, 0x04, 0x8D } },
-        { a.rpClumpRender,         8, { 0x8B, 0x44, 0x24, 0x04, 0x53, 0x55, 0x56, 0x8B } },
-        { a.rpClumpDestroy,        8, { 0x53, 0x55, 0x56, 0x8B, 0x74, 0x24, 0x10, 0x57 } },
-        { a.rpHAnimFrameGetHierarchy, 8, { 0x8B, 0x44, 0x24, 0x04, 0x8B, 0x0D, 0x90, 0x10 } },
-        { a.rpSkinAtomicGetHAnimHierarchy, 8, { 0x8B, 0x44, 0x24, 0x04, 0x8B, 0x0D, 0xBC, 0x70 } },
-        { a.getFrameNodeName,      8, { 0x8B, 0x44, 0x24, 0x04, 0x03, 0x05, 0x70, 0xC4 } },
+        { a.callSiteRenderEffects, 5, a.expectedCallRenderEffects },
+        { a.callSiteDrawFonts2d,   5, a.expectedCallDrawFonts2d },
+        { a.getIsLineOfSightClear, 8, a.sigGetIsLOSClear },
+        { a.calcScreenCoors,       8, a.sigCalcScreenCoors },
+        { a.fontPrintStringW,      8, a.sigFontPrintStringW },
+        { a.rwRenderStateSet,      8, a.sigRwRenderStateSet },
+        { a.rwRenderStateGet,      8, a.sigRwRenderStateGet },
+        { a.rwIm3DTransform,       8, a.sigRwIm3DTransform },
+        { a.rwIm3DEnd,             8, a.sigRwIm3DEnd },
+        { a.rwIm3DRenderIndexedPrimitive, 8, a.sigRwIm3DRenderIndexedPrimitive },
+        { a.rwStreamOpen,          8, a.sigRwStreamOpen },
+        { a.rpClumpStreamRead,     8, a.sigRpClumpStreamRead },
+        { a.rpClumpRender,         8, a.sigRpClumpRender },
+        { a.rpClumpDestroy,        8, a.sigRpClumpDestroy },
+        { a.rpHAnimFrameGetHierarchy, 8, a.sigRpHAnimFrameGetHierarchy },
+        { a.rpSkinAtomicGetHAnimHierarchy, 8, a.sigRpSkinAtomicGetHAnimHierarchy },
+        { a.getFrameNodeName,      8, a.sigGetFrameNodeName },
     };
     for (const Check& c : checks) {
         if (!MatchesBytes(c.addr, c.bytes, c.len))
@@ -837,8 +838,140 @@ void GhostRenderer::DrawCountdownAndTimer(uint64_t nowMs, bool inGameplay) {
     if (showTimer) {
         char tbuf[24] = {};
         FormatRaceTimeMs(rs.elapsedMs, tbuf);
-        const CRGBA col{ 245, 245, 255, 235 };
+        if (rs.timerPaused) {
+            strncat_s(tbuf, " PAUSED", _TRUNCATE);
+        }
+        const CRGBA col = rs.timerPaused ? CRGBA{ 80, 255, 130, 245 } : CRGBA{ 245, 245, 255, 235 };
         printAsciiCenter(sw * 0.5f, sh * 0.03f, 0.72f * fx, 1.40f * fy, col, tbuf);
+    }
+
+    std::memcpy(detailsPtr, savedDetails, sizeof(savedDetails));
+}
+
+void GhostRenderer::DrawProgressOverlay(uint64_t nowMs) {
+    if (!addr_ || !net_ || !progressOverlayHeld_.load())
+        return;
+    const NetStatus netSt = net_->GetStatus();
+    if (netSt.state != ConnState::Connected)
+        return;
+    const RaceStateView rs = net_->GetRaceState(nowMs);
+    if (!rs.valid || rs.rows.empty())
+        return;
+
+    std::vector<RaceRowView> sorted = rs.rows;
+    auto sortRank = [](RaceRowStatus st) {
+        switch (st) {
+            case RaceRowStatus::Finished: return 0;
+            case RaceRowStatus::InProgress: return 1;
+            case RaceRowStatus::Ready: return 2;
+            case RaceRowStatus::NotReady: return 3;
+            case RaceRowStatus::DQ: return 4;
+            default: return 5;
+        }
+    };
+    std::stable_sort(sorted.begin(), sorted.end(), [&](const RaceRowView& a, const RaceRowView& b) {
+        const int ra = sortRank(a.status);
+        const int rb = sortRank(b.status);
+        if (ra != rb) return ra < rb;
+        if (a.status == RaceRowStatus::Finished)
+            return a.finishTimeMs < b.finishTimeMs;
+        return _stricmp(a.nickname, b.nickname) < 0;
+    });
+
+    BYTE savedDetails[0x60] = {};
+    void* detailsPtr = reinterpret_cast<void*>(addr_->fontDetails);
+    std::memcpy(savedDetails, detailsPtr, sizeof(savedDetails));
+
+    auto setScale = reinterpret_cast<FontFloat2Fn>(addr_->fontSetScale);
+    auto setColor = reinterpret_cast<FontColorFn>(addr_->fontSetColor);
+    auto setDropColor = reinterpret_cast<FontColorFn>(addr_->fontSetDropColor);
+    auto setDropShadow = reinterpret_cast<FontShortFn>(addr_->fontSetDropShadowPos);
+    auto setFontStyle = reinterpret_cast<FontShortFn>(addr_->fontSetFontStyle);
+    auto setPropOn = reinterpret_cast<VoidFn>(addr_->fontSetPropOn);
+    auto setBgOff = reinterpret_cast<VoidFn>(addr_->fontSetBackgroundOff);
+    auto setJustifyOff = reinterpret_cast<VoidFn>(addr_->fontSetJustifyOff);
+    auto setRightJustifyOff = reinterpret_cast<VoidFn>(addr_->fontSetRightJustifyOff);
+    auto setCentreOff = reinterpret_cast<VoidFn>(addr_->fontSetCentreOff);
+    auto setWrapx = reinterpret_cast<FontFloatFn>(addr_->fontSetWrapx);
+    auto setAlphaFade = reinterpret_cast<FontFloatFn>(addr_->fontSetAlphaFade);
+    auto printW = reinterpret_cast<FontPrintFn>(addr_->fontPrintStringW);
+
+    int32_t resW = *reinterpret_cast<const int32_t*>(addr_->screenWidth);
+    int32_t resH = *reinterpret_cast<const int32_t*>(addr_->screenHeight);
+    if (resW < 320 || resW > 7680) resW = 640;
+    if (resH < 200 || resH > 4320) resH = 448;
+    const float sw = static_cast<float>(resW);
+    const float sh = static_cast<float>(resH);
+    const float fx = sw / 640.0f;
+    const float fy = sh / 448.0f;
+
+    setFontStyle(2);
+    setPropOn();
+    setBgOff();
+    setJustifyOff();
+    setRightJustifyOff();
+    setCentreOff();
+    setWrapx(sw);
+    setAlphaFade(255.0f);
+    setDropShadow(2);
+    const CRGBA shadow{ 0, 0, 0, 240 };
+    setDropColor(&shadow);
+
+    auto printAsciiLeft = [&](float x, float y, float sx, float sy, const CRGBA& col, const char* txt) {
+        unsigned short ws[64] = {};
+        for (size_t i = 0; i < 63 && txt[i] != '\0'; ++i)
+            ws[i] = static_cast<unsigned char>(txt[i]);
+        setScale(sx, sy);
+        setColor(&col);
+        printW(x, y, ws);
+    };
+
+    const float xName = sw * 0.22f;
+    const float xProg = sw * 0.48f;
+    float y = sh * 0.16f;
+    const float rowH = 16.5f * fy;
+    const float sx = 0.44f * fx;
+    const float sy = 0.88f * fy;
+
+    char hdr[64] = "RACE PROGRESS";
+    if (rs.phase == RacePhase::Running) {
+        char tbuf[24] = {};
+        FormatRaceTimeMs(rs.elapsedMs, tbuf);
+        std::snprintf(hdr, sizeof(hdr), rs.timerPaused ? "RACE PROGRESS  [%s PAUSED]" : "RACE PROGRESS  [%s]", tbuf);
+    } else if (rs.phase == RacePhase::Countdown) {
+        const uint32_t secs = (rs.countdownRemainMs + 999u) / 1000u;
+        std::snprintf(hdr, sizeof(hdr), "STARTING IN %u...", secs);
+    }
+    const CRGBA hdrCol{ 255, 225, 110, 255 };
+    printAsciiLeft(xName, y, sx * 1.12f, sy * 1.12f, hdrCol, hdr);
+    y += rowH * 1.35f;
+
+    const size_t maxRows = (sorted.size() > 20) ? 20 : sorted.size();
+    for (size_t i = 0; i < maxRows; ++i) {
+        const RaceRowView& row = sorted[i];
+        char prog[48] = {};
+        CRGBA col{ 240, 248, 255, 245 };
+        if (row.status == RaceRowStatus::Finished) {
+            FormatRaceTimeMs(row.finishTimeMs, prog);
+            col = { 100, 255, 145, 255 };
+        } else if (row.status == RaceRowStatus::InProgress) {
+            if (row.currentMission[0] != '\0')
+                std::snprintf(prog, sizeof(prog), "%s", row.currentMission);
+            else
+                std::snprintf(prog, sizeof(prog), "IN PROGRESS");
+        } else if (row.status == RaceRowStatus::Ready) {
+            std::snprintf(prog, sizeof(prog), "READY");
+            col = { 130, 245, 160, 245 };
+        } else if (row.status == RaceRowStatus::NotReady) {
+            std::snprintf(prog, sizeof(prog), "NOT READY");
+            col = { 210, 210, 210, 230 };
+        } else {
+            std::snprintf(prog, sizeof(prog), "DQ");
+            col = { 255, 115, 115, 245 };
+        }
+        printAsciiLeft(xName, y, sx, sy, col, row.nickname);
+        printAsciiLeft(xProg, y, sx, sy, col, prog);
+        y += rowH;
     }
 
     std::memcpy(detailsPtr, savedDetails, sizeof(savedDetails));
@@ -850,6 +983,7 @@ void GhostRenderer::OnBeforeDrawFontsOverlay(bool /*allowMenu*/) {
     const uint64_t nowMs = GetTickCount64();
     ProcessRaceAndLocalEvents(nowMs);
     DrawCountdownAndTimer(nowMs, false);
+    DrawProgressOverlay(nowMs);
 }
 
 void GhostRenderer::OnBeforeDrawFonts2d() {
@@ -864,6 +998,7 @@ void GhostRenderer::OnBeforeDrawFonts2d() {
     const uint8_t replayMode = *reinterpret_cast<const uint8_t*>(addr_->replayMode);
     if (gameState == addr_->playingGameState && menuActive == 0) {
         DrawCountdownAndTimer(nowMs, true);
+        DrawProgressOverlay(nowMs);
     }
     if (frameGhosts_.empty())
         return;

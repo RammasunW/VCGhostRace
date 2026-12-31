@@ -72,6 +72,7 @@ struct RaceRowView {
     bool votedReset = false;
     uint32_t finishTimeMs = 0;
     char nickname[kNicknameBufSize] = {};
+    char currentMission[kMissionBufSize] = {};
 };
 
 struct RaceStateView {
@@ -80,6 +81,7 @@ struct RaceStateView {
     uint8_t hostSlotId = kInvalidSlot;
     uint8_t mySlotId = kInvalidSlot;
     bool resetVoteActive = false;
+    bool timerPaused = false;
     uint32_t raceId = 0;
     uint32_t startSeq = 0;
     uint32_t countdownRemainMs = 0; // smoothly updated with local clock
@@ -106,6 +108,7 @@ public:
     void Start();
     void Stop(bool waitForThread = true);
 
+    void SetGameVersion(uint16_t gameVersion) { gameVersion_.store(gameVersion); }
     void RequestConnect(const std::string& host, uint16_t port, const char* nickname, uint16_t skinId);
     void RequestDisconnect();
     void UpdateIdentity(const char* nickname, uint16_t skinId);
@@ -145,6 +148,7 @@ private:
     HANDLE thread_ = nullptr;
     HANDLE stopEvent_ = nullptr;
 
+    std::atomic<uint16_t> gameVersion_{ kGameVersionJP };
     std::atomic<bool> connectRequested_{ false };
     std::atomic<bool> disconnectRequested_{ false };
     std::string cfgHost_ = "127.0.0.1";

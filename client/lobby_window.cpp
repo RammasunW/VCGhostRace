@@ -152,7 +152,9 @@ std::wstring FormatScoreboardText(const RaceStateView& rs, const UiStrings& s) {
                 break;
             }
             case RaceRowStatus::InProgress:
-                col = s.lobbyStatusInProgress;
+                col = (row.currentMission[0] != '\0')
+                    ? Utf8ToWide(row.currentMission)
+                    : std::wstring(s.lobbyStatusInProgress);
                 break;
             case RaceRowStatus::Ready:
                 col = s.lobbyStatusReady;
@@ -370,6 +372,9 @@ void LobbyWindow::RefreshView() {
         char tbuf[24] = {};
         FormatRaceTimeMs(rs.elapsedMs, tbuf);
         std::swprintf(phaseBuf, 160, s.lobbyPhaseRunningFmt, tbuf);
+        if (rs.timerPaused) {
+            wcsncat_s(phaseBuf, s.lobbyPhasePausedSuffix, _TRUNCATE);
+        }
     } else {
         std::swprintf(phaseBuf, 160, L"%s", s.lobbyPhaseIdle);
     }

@@ -125,6 +125,7 @@ unsigned __stdcall HotkeyThreadProc(void*) {
     while (WaitForSingleObject(g_stopEvent, 25) == WAIT_TIMEOUT) {
         if (!IsGameOrPanelFocused()) {
             prevPanel = prevGhosts = prevNametags = prevLobby = prevFinish = false;
+            g_renderer.SetProgressOverlayHeld(false);
             continue;
         }
         AcquireSRWLockShared(&g_cfgLock);
@@ -133,6 +134,7 @@ unsigned __stdcall HotkeyThreadProc(void*) {
         const vcgr::HotkeyCombo hkNametags = g_cfg.hkCycleNametags;
         const vcgr::HotkeyCombo hkLobby = g_cfg.hkToggleLobby;
         const vcgr::HotkeyCombo hkFinish = g_cfg.hkToggleFinish;
+        const vcgr::HotkeyCombo hkProgress = g_cfg.hkHoldProgress;
         ReleaseSRWLockShared(&g_cfgLock);
 
         const bool typing = IsTypingInPanelEdit();
@@ -141,6 +143,8 @@ unsigned __stdcall HotkeyThreadProc(void*) {
         const bool curNametags = !typing && vcgr::IsHotkeyPressedNow(hkNametags);
         const bool curLobby = !typing && vcgr::IsHotkeyPressedNow(hkLobby);
         const bool curFinish = !typing && vcgr::IsHotkeyPressedNow(hkFinish);
+        const bool curProgress = !typing && vcgr::IsHotkeyPressedNow(hkProgress);
+        g_renderer.SetProgressOverlayHeld(curProgress);
 
         if (curPanel && !prevPanel) {
             g_ui.ToggleVisible();
@@ -182,11 +186,12 @@ void Startup() {
     Log("VCGhostRace starting...");
     const vcgr::AddrTable* addr = vcgr::DetectGameAddrs();
     if (!addr) {
-        Log("ERROR: Unsupported GTA Vice City executable (expected JP 0x40758BC6).");
+        Log("ERROR: Unsupported GTA Vice City executable (expected JP 0x40758BC6 or INTL 1.0 0x504D6947).");
         return;
     }
 
     vcgr::LoadClientConfig(g_iniPath, g_cfg);
+    g_net.SetGameVersion(static_cast<uint16_t>(addr->version));
     g_net.SetLoopback(g_cfg.loopbackEnabled, g_cfg.loopbackDelayMs);
     g_net.UpdateIdentity(g_cfg.nickname, g_cfg.skinId);
 
@@ -230,7 +235,9 @@ void Startup() {
     g_stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     g_hotkeyThread = reinterpret_cast<HANDLE>(_beginthreadex(nullptr, 0, &HotkeyThreadProc, nullptr, 0, nullptr));
     g_initialized.store(true);
-    Log("VCGhostRace initialized cleanly (JP 2004, proto v4).");
+    Log(addr->version == vcgr::GameVersion::INTL
+        ? "VCGhostRace initialized cleanly (INTL 1.0, proto v5)."
+        : "VCGhostRace initialized cleanly (JP 2004, proto v5).");
 }
 
 void Shutdown(bool processTerminating) {

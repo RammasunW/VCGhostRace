@@ -36,6 +36,7 @@ struct ClientConfig {
     HotkeyCombo hkCycleNametags{ true, false, true, 'N' };
     HotkeyCombo hkToggleLobby{ false, false, false, VK_F7 };
     HotkeyCombo hkToggleFinish{ false, false, false, VK_F9 };
+    HotkeyCombo hkHoldProgress{ false, false, false, VK_F5 };
 };
 
 inline void LoadClientConfig(const std::wstring& iniPath, ClientConfig& cfg) {
@@ -82,6 +83,7 @@ inline void LoadClientConfig(const std::wstring& iniPath, ClientConfig& cfg) {
     cfg.hkCycleNametags = loadHk(L"CycleNametags", { true, false, true, 'N' });
     cfg.hkToggleLobby = loadHk(L"ToggleLobby", { false, false, false, VK_F7 });
     cfg.hkToggleFinish = loadHk(L"ToggleFinish", { false, false, false, VK_F9 });
+    cfg.hkHoldProgress = loadHk(L"HoldProgress", { false, false, false, VK_F5 });
 }
 
 inline void SaveClientConfig(const std::wstring& iniPath, const ClientConfig& cfg) {
@@ -101,6 +103,7 @@ inline void SaveClientConfig(const std::wstring& iniPath, const ClientConfig& cf
     WriteIniStringW(iniPath.c_str(), L"Hotkeys", L"CycleNametags", Utf8ToWide(FormatHotkey(cfg.hkCycleNametags)).c_str());
     WriteIniStringW(iniPath.c_str(), L"Hotkeys", L"ToggleLobby", Utf8ToWide(FormatHotkey(cfg.hkToggleLobby)).c_str());
     WriteIniStringW(iniPath.c_str(), L"Hotkeys", L"ToggleFinish", Utf8ToWide(FormatHotkey(cfg.hkToggleFinish)).c_str());
+    WriteIniStringW(iniPath.c_str(), L"Hotkeys", L"HoldProgress", Utf8ToWide(FormatHotkey(cfg.hkHoldProgress)).c_str());
 }
 
 } // namespace vcgr

@@ -8,7 +8,7 @@
 namespace vcgr {
 
 inline constexpr uint32_t kProtocolMagic = 0x52474356u; // "VCGR"
-inline constexpr uint16_t kProtocolVersion = 4u;
+inline constexpr uint16_t kProtocolVersion = 5u;
 inline constexpr size_t kMaxDatagramBytes = 512u;
 inline constexpr size_t kMaxNicknameLen = 23u;
 inline constexpr size_t kNicknameBufSize = 24u;
@@ -106,7 +106,9 @@ inline constexpr uint8_t kVehExtraCannonFiring = 1u << 0;
 inline constexpr uint8_t kRaceRowConnected = 1u << 0;
 inline constexpr uint8_t kRaceRowVotedReset = 1u << 1;
 inline constexpr uint8_t kRaceStateFlagResetVoteActive = 1u << 0;
-inline constexpr size_t kMaxRaceRowsPerPacket = 14u;
+inline constexpr uint8_t kRaceStateFlagTimerPaused = 1u << 1;
+inline constexpr size_t kMissionBufSize = 32u;
+inline constexpr size_t kMaxRaceRowsPerPacket = 7u;
 inline constexpr size_t kLobbyTextBufSize = 48u;
 inline constexpr uint32_t kCountdownDurationMs = 10000u;
 
@@ -288,6 +290,7 @@ struct RaceRowWire {
     uint8_t reserved;
     uint32_t finishTimeMs; // valid when status == Finished
     char nickname[kNicknameBufSize];
+    char currentMission[kMissionBufSize];
 };
 
 struct RaceStatePacket {
@@ -587,6 +590,22 @@ inline void SanitizeLobbyText(const char* src, char out[kLobbyTextBufSize]) {
     while (j > 0 && out[j - 1] == ' ')
         --j;
     while (j < kLobbyTextBufSize)
+        out[j++] = '\0';
+}
+
+inline void SanitizeMissionText(const char* src, char out[kMissionBufSize]) {
+    size_t j = 0;
+    if (src) {
+        for (size_t i = 0; i + 1 < kMissionBufSize && src[i] != '\0'; ++i) {
+            const unsigned char c = static_cast<unsigned char>(src[i]);
+            if (c >= 0x20 && c != 0x7F) {
+                out[j++] = static_cast<char>(c);
+            }
+        }
+    }
+    while (j > 0 && out[j - 1] == ' ')
+        --j;
+    while (j < kMissionBufSize)
         out[j++] = '\0';
 }
 

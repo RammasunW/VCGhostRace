@@ -9,8 +9,8 @@ echo Running loopback and fuzz verification...
 build\loopback_check.exe
 if errorlevel 1 goto fail
 
-set "VER=v0.5.0"
-set "PKG=release\VCGhostRace-JP-%VER%"
+set "VER=v0.6.0"
+set "PKG=release\VCGhostRace-%VER%"
 if exist "%PKG%" rmdir /s /q "%PKG%"
 if exist "%PKG%.zip" del /q "%PKG%.zip"
 mkdir "%PKG%\client"

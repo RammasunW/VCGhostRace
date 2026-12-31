@@ -280,7 +280,7 @@ RaceStateView NetClient::GetRaceState(uint64_t nowMs) {
         if (copy.phase == RacePhase::Countdown) {
             copy.countdownRemainMs = (dt >= copy.countdownRemainMs)
                 ? 0u : static_cast<uint32_t>(copy.countdownRemainMs - dt);
-        } else if (copy.phase == RacePhase::Running) {
+        } else if (copy.phase == RacePhase::Running && !copy.timerPaused) {
             copy.elapsedMs += static_cast<uint32_t>(dt);
         }
     }
@@ -668,6 +668,7 @@ void NetClient::HandlePacket(const uint8_t* data, size_t len, uint64_t nowMs) {
                     raceState_.phase = static_cast<RacePhase>(p->phase);
                     raceState_.hostSlotId = p->hostSlotId;
                     raceState_.resetVoteActive = (p->flags & kRaceStateFlagResetVoteActive) != 0;
+                    raceState_.timerPaused = (p->flags & kRaceStateFlagTimerPaused) != 0;
                     raceState_.raceId = p->raceId;
                     raceState_.startSeq = p->startSeq;
                     raceState_.countdownRemainMs = p->countdownRemainMs;
@@ -681,6 +682,7 @@ void NetClient::HandlePacket(const uint8_t* data, size_t len, uint64_t nowMs) {
                         rv.votedReset = (p->rows[i].flags & kRaceRowVotedReset) != 0;
                         rv.finishTimeMs = p->rows[i].finishTimeMs;
                         SanitizeNickname(p->rows[i].nickname, rv.nickname);
+                        SanitizeMissionText(p->rows[i].currentMission, rv.currentMission);
                         raceState_.rows[i] = rv;
                     }
                     raceStateRecvMs_ = nowMs;
@@ -701,6 +703,7 @@ void NetClient::HandlePacket(const uint8_t* data, size_t len, uint64_t nowMs) {
                         rv.votedReset = (p->rows[i].flags & kRaceRowVotedReset) != 0;
                         rv.finishTimeMs = p->rows[i].finishTimeMs;
                         SanitizeNickname(p->rows[i].nickname, rv.nickname);
+                        SanitizeMissionText(p->rows[i].currentMission, rv.currentMission);
                         assemblingRows_[base + i] = rv;
                     }
                     if (p->partIndex < 8) {
@@ -713,6 +716,7 @@ void NetClient::HandlePacket(const uint8_t* data, size_t len, uint64_t nowMs) {
                         raceState_.phase = static_cast<RacePhase>(p->phase);
                         raceState_.hostSlotId = p->hostSlotId;
                         raceState_.resetVoteActive = (p->flags & kRaceStateFlagResetVoteActive) != 0;
+                        raceState_.timerPaused = (p->flags & kRaceStateFlagTimerPaused) != 0;
                         raceState_.raceId = p->raceId;
                         raceState_.startSeq = p->startSeq;
                         raceState_.countdownRemainMs = p->countdownRemainMs;
@@ -749,8 +753,12 @@ void NetClient::HandlePacket(const uint8_t* data, size_t len, uint64_t nowMs) {
                            item.kind != LobbyEventKind::CountdownCancel &&
                            raceState_.valid && raceState_.phase == RacePhase::Running) {
                     item.hasRaceTime = true;
-                    const uint64_t dt = (nowMs > raceStateRecvMs_) ? (nowMs - raceStateRecvMs_) : 0;
-                    item.raceTimeMs = raceState_.elapsedMs + static_cast<uint32_t>(dt);
+                    if (raceState_.timerPaused) {
+                        item.raceTimeMs = raceState_.elapsedMs;
+                    } else {
+                        const uint64_t dt = (nowMs > raceStateRecvMs_) ? (nowMs - raceStateRecvMs_) : 0;
+                        item.raceTimeMs = raceState_.elapsedMs + static_cast<uint32_t>(dt);
+                    }
                 }
                 if (ev->nickname[0] != '\0')
                     SanitizeNickname(ev->nickname, item.nickname);
@@ -885,7 +893,7 @@ void NetClient::Run() {
                 lastHelloSendMs_ = t;
                 HelloPacket hello{};
                 hello.header = MakeHeader(PacketType::Hello);
-                hello.gameVersion = kGameVersionJP;
+                hello.gameVersion = gameVersion_.load();
                 hello.skinId = skinId;
                 hello.sessionNonce = sessionNonce_;
                 std::memcpy(hello.nickname, nick, sizeof(hello.nickname));

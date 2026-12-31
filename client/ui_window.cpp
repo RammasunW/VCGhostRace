@@ -29,6 +29,7 @@ enum ControlId : int {
     kIdHkNametags,
     kIdHkLobby,
     kIdHkFinish,
+    kIdHkProgress,
     kIdConnect,
     kIdSave,
     kIdLobby,
@@ -148,7 +149,7 @@ void UiWindow::RunLoop() {
         CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Microsoft YaHei UI");
 
     constexpr int kWinW = 470;
-    constexpr int kWinH = 610;
+    constexpr int kWinH = 636;
     const int sx = (GetSystemMetrics(SM_CXSCREEN) - kWinW) / 2;
     const int sy = (GetSystemMetrics(SM_CYSCREEN) - kWinH) / 2;
 
@@ -209,7 +210,7 @@ void UiWindow::CreateControls(HWND hwnd) {
     cmbLang_ = MakeCtrl(0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, 150, 271, 280, 120, hwnd, kIdLang, font_, selfModule_);
 
     // Hotkeys group
-    grpHk_ = MakeCtrl(0, L"BUTTON", L"", BS_GROUPBOX, 12, 316, 430, 166, hwnd, 0, font_, selfModule_);
+    grpHk_ = MakeCtrl(0, L"BUTTON", L"", BS_GROUPBOX, 12, 316, 430, 192, hwnd, 0, font_, selfModule_);
     lblHkPanel_ = MakeCtrl(0, L"STATIC", L"", 0, 24, 340, 150, 20, hwnd, 0, font_, selfModule_);
     edtHkPanel_ = MakeCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 180, 337, 250, 22, hwnd, kIdHkPanel, font_, selfModule_);
     lblHkGhosts_ = MakeCtrl(0, L"STATIC", L"", 0, 24, 366, 150, 20, hwnd, 0, font_, selfModule_);
@@ -220,15 +221,17 @@ void UiWindow::CreateControls(HWND hwnd) {
     edtHkLobby_ = MakeCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 180, 415, 250, 22, hwnd, kIdHkLobby, font_, selfModule_);
     lblHkFinish_ = MakeCtrl(0, L"STATIC", L"", 0, 24, 444, 150, 20, hwnd, 0, font_, selfModule_);
     edtHkFinish_ = MakeCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 180, 441, 250, 22, hwnd, kIdHkFinish, font_, selfModule_);
+    lblHkProgress_ = MakeCtrl(0, L"STATIC", L"", 0, 24, 470, 150, 20, hwnd, 0, font_, selfModule_);
+    edtHkProgress_ = MakeCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 180, 467, 250, 22, hwnd, kIdHkProgress, font_, selfModule_);
 
-    lblHkHint_ = MakeCtrl(0, L"STATIC", L"", 0, 14, 488, 426, 18, hwnd, 0, font_, selfModule_);
+    lblHkHint_ = MakeCtrl(0, L"STATIC", L"", 0, 14, 514, 426, 18, hwnd, 0, font_, selfModule_);
 
     // Buttons & status
-    btnConnect_ = MakeCtrl(0, L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 14, 510, 120, 28, hwnd, kIdConnect, font_, selfModule_);
-    btnSave_ = MakeCtrl(0, L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 142, 510, 102, 28, hwnd, kIdSave, font_, selfModule_);
-    btnLobby_ = MakeCtrl(0, L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 252, 510, 96, 28, hwnd, kIdLobby, font_, selfModule_);
-    btnHide_ = MakeCtrl(0, L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 356, 510, 84, 28, hwnd, kIdHide, font_, selfModule_);
-    lblStatus_ = MakeCtrl(0, L"STATIC", L"", 0, 14, 544, 428, 22, hwnd, 0, font_, selfModule_);
+    btnConnect_ = MakeCtrl(0, L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 14, 536, 120, 28, hwnd, kIdConnect, font_, selfModule_);
+    btnSave_ = MakeCtrl(0, L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 142, 536, 102, 28, hwnd, kIdSave, font_, selfModule_);
+    btnLobby_ = MakeCtrl(0, L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 252, 536, 96, 28, hwnd, kIdLobby, font_, selfModule_);
+    btnHide_ = MakeCtrl(0, L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 356, 536, 84, 28, hwnd, kIdHide, font_, selfModule_);
+    lblStatus_ = MakeCtrl(0, L"STATIC", L"", 0, 14, 570, 428, 22, hwnd, 0, font_, selfModule_);
 
     ApplyLanguage();
     PopulateFromConfig();
@@ -262,6 +265,7 @@ void UiWindow::ApplyLanguage() {
     SetTextW(lblHkNametags_, s.lblHkNametags);
     SetTextW(lblHkLobby_, s.lblHkLobby);
     SetTextW(lblHkFinish_, s.lblHkFinish);
+    SetTextW(lblHkProgress_, s.lblHkProgress);
     SetTextW(lblHkHint_, s.statusReplayHint);
     SetTextW(btnSave_, s.btnSave);
     SetTextW(btnLobby_, s.btnOpenLobby);
@@ -308,6 +312,7 @@ void UiWindow::PopulateFromConfig() {
     SetTextW(edtHkNametags_, Utf8ToWide(FormatHotkey(c.hkCycleNametags)).c_str());
     SetTextW(edtHkLobby_, Utf8ToWide(FormatHotkey(c.hkToggleLobby)).c_str());
     SetTextW(edtHkFinish_, Utf8ToWide(FormatHotkey(c.hkToggleFinish)).c_str());
+    SetTextW(edtHkProgress_, Utf8ToWide(FormatHotkey(c.hkHoldProgress)).c_str());
     updating_ = false;
 }
 
@@ -348,12 +353,13 @@ bool UiWindow::ReadControlsToConfig(ClientConfig& out, std::wstring& errMsg) {
     if (langIdx >= 0 && langIdx <= 2)
         out.language = static_cast<LanguageMode>(langIdx);
 
-    HotkeyCombo hkP{}, hkG{}, hkN{}, hkL{}, hkF{};
+    HotkeyCombo hkP{}, hkG{}, hkN{}, hkL{}, hkF{}, hkPr{};
     if (!ParseHotkey(TrimAscii(WideToUtf8(GetTextW(edtHkPanel_))), hkP) ||
         !ParseHotkey(TrimAscii(WideToUtf8(GetTextW(edtHkGhosts_))), hkG) ||
         !ParseHotkey(TrimAscii(WideToUtf8(GetTextW(edtHkNametags_))), hkN) ||
         !ParseHotkey(TrimAscii(WideToUtf8(GetTextW(edtHkLobby_))), hkL) ||
-        !ParseHotkey(TrimAscii(WideToUtf8(GetTextW(edtHkFinish_))), hkF)) {
+        !ParseHotkey(TrimAscii(WideToUtf8(GetTextW(edtHkFinish_))), hkF) ||
+        !ParseHotkey(TrimAscii(WideToUtf8(GetTextW(edtHkProgress_))), hkPr)) {
         errMsg = s.statusBadHotkey;
         return false;
     }
@@ -362,6 +368,7 @@ bool UiWindow::ReadControlsToConfig(ClientConfig& out, std::wstring& errMsg) {
     out.hkCycleNametags = hkN;
     out.hkToggleLobby = hkL;
     out.hkToggleFinish = hkF;
+    out.hkHoldProgress = hkPr;
     return true;
 }
 
