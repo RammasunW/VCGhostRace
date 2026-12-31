@@ -24,6 +24,9 @@ struct GhostSample {
     float doorAngles[6]{};
     uint16_t panelDamageFlags = 0;
     uint8_t missingMask = 0;
+    float carGunLR = 0.0f;
+    float carGunUD = 0.0f;
+    uint8_t extraFlags = 0;
     Quat driverTorsoQuat{ 0.0f, 0.0f, 0.0f, 1.0f };
     Vec3 pos{};
     Vec3 vel{};
@@ -54,6 +57,9 @@ struct GhostRenderState {
     float doorAngles[6]{};
     uint16_t panelDamageFlags = 0;
     uint8_t missingMask = 0;
+    float carGunLR = 0.0f;
+    float carGunUD = 0.0f;
+    uint8_t extraFlags = 0;
     Quat driverTorsoQuat{ 0.0f, 0.0f, 0.0f, 1.0f };
     Vec3 pos{};
     Quat rot{ 0.0f, 0.0f, 0.0f, 1.0f };

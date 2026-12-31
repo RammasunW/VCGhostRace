@@ -34,12 +34,20 @@ struct AddrTable {
     DWORD targetShutdownRw;
     BYTE expectedCallShutdownRw[5];
 
+    DWORD callSiteDrawFontsMenu;
+    BYTE expectedCallDrawFontsMenu[5];
+
+    DWORD callSiteDrawFontsPause;
+    BYTE expectedCallDrawFontsPause[5];
+
     // Globals
     DWORD gGameState;
     DWORD currArea;
     DWORD cutsceneRunning;
     DWORD replayMode;
     DWORD menuManager;
+    DWORD bigMessages;
+    DWORD waterCannons;
     DWORD timerMs;
     DWORD timerUserPause;
     DWORD timerCodePause;
@@ -134,6 +142,8 @@ inline constexpr AddrTable kAddrJP = {
     0x004A596Fu, 0x004A5E30u, { 0xE8, 0xBC, 0x04, 0x00, 0x00 }, // Idle -> RenderEffects
     0x004A5E18u, 0x00550880u, { 0xE8, 0x63, 0xAA, 0x0A, 0x00 }, // Render2dStuff -> CFont::DrawFonts
     0x004A54AEu, 0x004A4A30u, { 0xE8, 0x7D, 0xF5, 0xFF, 0xFF }, // AppEventHandler -> CGame::ShutdownRenderWare
+    0x004A5662u, { 0xE8, 0x19, 0xB2, 0x0A, 0x00 },              // FrontendIdle -> CFont::DrawFonts
+    0x004A5A5Du, { 0xE8, 0x1E, 0xAE, 0x0A, 0x00 },              // Idle (pause menu) -> CFont::DrawFonts
 
     // Globals
     0x009B2F18u, // gGameState
@@ -141,6 +151,8 @@ inline constexpr AddrTable kAddrJP = {
     0x00A0DAC2u, // CCutsceneMgr::ms_running
     0x00A0DB06u, // CReplay::Mode (0 = record, 1 = playback)
     0x00866638u, // FrontEndMenuManager (m_bMenuActive at +0x38)
+    0x0085E018u, // CMessages::BIGMessages[6] (stride 0xB0; [1]=mission title)
+    0x0097C354u, // CWaterCannons::aCannons[3] (stride 0x19C)
     0x00971B34u, // CTimer::m_snTimeInMilliseconds
     0x00A0DB46u, // CTimer::m_UserPause
     0x00A0DB87u, // CTimer::m_CodePause
@@ -263,6 +275,8 @@ namespace offsets {
     inline constexpr size_t kDoorStride = 0x24;
     inline constexpr size_t kDoorAngle = 0x0C;          // float
     inline constexpr size_t kAutoWheelRot = 0x4D0;      // float[4] ([1],[3]=heli top/rear rotor)
+    inline constexpr size_t kAutoCarGunLR = 0x5B0;      // float (rhino turret / firetruk yaw)
+    inline constexpr size_t kAutoCarGunUD = 0x5B4;      // float (firetruk pitch)
 
     // CBike offsets (verified against E:\GTAVCjpcopy\gta-vc.exe & re3-miami)
     inline constexpr size_t kBikeWheelRot = 0x410;      // float[2]
@@ -273,7 +287,17 @@ namespace offsets {
     // CBoat offsets (verified against plugin-sdk CBoat.h)
     inline constexpr size_t kBoatPropRot = 0x2A0;       // float
 
+    // PlayerInfo, CMessages::BIGMessages, CWaterCannons, CMenuManager
+    inline constexpr size_t kPlayerWbState = 0xCC;      // int8_t (0=playing, 1=wasted, 2=busted)
+    inline constexpr size_t kBigMsgStride = 0xB0;       // 4 * tMessage(0x2C)
+    inline constexpr size_t kWaterCannonCount = 3;
+    inline constexpr size_t kWaterCannonStride = 0x19C;
+    inline constexpr size_t kWaterCannonId = 0x00;
+    inline constexpr size_t kWaterCannonTimeCreated = 0x08;
+    inline constexpr size_t kMenuShutDownReq = 0x11;    // bool
     inline constexpr size_t kMenuActive = 0x38;         // bool
+    inline constexpr size_t kMenuWantToRestart = 0x39;  // bool
+    inline constexpr size_t kMenuWantToLoad = 0x3C;     // bool
     inline constexpr size_t kStreamingInfoStride = 0x14;
     inline constexpr size_t kStreamingInfoLoadState = 0x08;
     inline constexpr size_t kStreamingInfoFlags = 0x09;

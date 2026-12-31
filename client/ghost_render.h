@@ -16,17 +16,23 @@ public:
     void SetConfig(const ClientConfig& cfg);
     void CycleNametagMode(ClientConfig& outUpdated);
     void ToggleGhosts(ClientConfig& outUpdated);
+    void SetBeforeQuitCallback(void(*cb)()) { beforeQuitCb_ = cb; }
     bool VerifyRequiredSignatures(const AddrTable& a) const;
 
 private:
     static void __cdecl RenderEffectsDetour();
     static void __cdecl DrawFonts2dDetour();
+    static void __cdecl DrawFontsMenuDetour();
+    static void __cdecl DrawFontsPauseDetour();
     static void __cdecl ShutdownRwDetour();
 
     void OnAfterRenderEffects();
     void OnBeforeDrawFonts2d();
+    void OnBeforeDrawFontsOverlay(bool allowMenu);
     void OnBeforeShutdownRw();
     void SampleLocalPlayer(uint64_t nowMs);
+    void ProcessRaceAndLocalEvents(uint64_t nowMs);
+    void DrawCountdownAndTimer(uint64_t nowMs, bool inGameplay);
 
     const AddrTable* addr_ = nullptr;
     NetClient* net_ = nullptr;
@@ -35,6 +41,7 @@ private:
     ClientConfig cfg_{};
 
     AssetLogFn logFn_ = nullptr;
+    void(*beforeQuitCb_)() = nullptr;
     bool poseDiagLogged_ = false;
     bool camDiagLogged_ = false;
     bool rwShuttingDown_ = false;
@@ -43,15 +50,29 @@ private:
     BYTE patchRenderEffects_[5] = {};
     BYTE origDrawFonts_[5] = {};
     BYTE patchDrawFonts_[5] = {};
+    BYTE origDrawFontsMenu_[5] = {};
+    BYTE patchDrawFontsMenu_[5] = {};
+    bool menuHookInstalled_ = false;
+    BYTE origDrawFontsPause_[5] = {};
+    BYTE patchDrawFontsPause_[5] = {};
+    bool pauseHookInstalled_ = false;
     BYTE origShutdownRw_[5] = {};
     BYTE patchShutdownRw_[5] = {};
     bool shutdownHookInstalled_ = false;
     void(__cdecl* origRenderEffectsFn_)() = nullptr;
     void(__cdecl* origDrawFontsFn_)() = nullptr;
+    void(__cdecl* origDrawFontsMenuFn_)() = nullptr;
+    void(__cdecl* origDrawFontsPauseFn_)() = nullptr;
     void(__cdecl* origShutdownRwFn_)() = nullptr;
 
     LocalSnapshot lastPreReplaySample_{};
     bool hasPreReplaySample_ = false;
+    bool startSeqInitialized_ = false;
+    uint32_t lastSeenStartSeq_ = 0;
+    uint64_t goBannerUntilMs_ = 0;
+    int8_t prevWbState_ = 0;
+    std::string lastMissionTitle_;
+    uint64_t lastMissionSentMs_ = 0;
     std::vector<GhostRenderState> frameGhosts_;
     struct LosCacheEntry {
         uint32_t frame = 0;

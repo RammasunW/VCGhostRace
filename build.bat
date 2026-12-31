@@ -43,6 +43,7 @@ cl /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /O2 /MT /LD ^
     client\ghost_assets.cpp ^
     client\ghost_render.cpp ^
     client\ui_window.cpp ^
+    client\lobby_window.cpp ^
     /Fo:build\ ^
     /link /MACHINE:X86 user32.lib gdi32.lib comctl32.lib ws2_32.lib ^
     /OUT:build\VCGhostRace.asi

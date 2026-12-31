@@ -205,13 +205,35 @@ int RecvUdp(SOCKET s, void* buf, size_t maxLen, DWORD timeoutMs) {
     fd_set set;
     FD_ZERO(&set);
     FD_SET(s, &set);
-    timeval tv{ 0, static_cast<long>(timeoutMs * 1000) };
+    timeval tv{ static_cast<long>(timeoutMs / 1000), static_cast<long>((timeoutMs % 1000) * 1000) };
     if (select(0, &set, nullptr, nullptr, &tv) <= 0)
         return -1;
     sockaddr_in from{};
     int fromLen = sizeof(from);
     return recvfrom(s, static_cast<char*>(buf), static_cast<int>(maxLen), 0,
         reinterpret_cast<sockaddr*>(&from), &fromLen);
+}
+
+int RecvPacketOfType(SOCKET s, vcgr::PacketType want, void* buf, size_t maxLen, DWORD totalTimeoutMs) {
+    const ULONGLONG deadline = GetTickCount64() + totalTimeoutMs;
+    while (GetTickCount64() < deadline) {
+        const ULONGLONG now = GetTickCount64();
+        const DWORD waitMs = static_cast<DWORD>((deadline > now) ? (deadline - now) : 0);
+        const int n = RecvUdp(s, buf, maxLen, waitMs);
+        if (n <= 0)
+            return -1;
+        if (static_cast<size_t>(n) >= sizeof(vcgr::PacketHeader)) {
+            const auto* hdr = reinterpret_cast<const vcgr::PacketHeader*>(buf);
+            if (hdr->magic == vcgr::kProtocolMagic && hdr->type == static_cast<uint8_t>(want))
+                return n;
+        }
+    }
+    return -1;
+}
+
+void DrainUdp(SOCKET s) {
+    uint8_t tmp[vcgr::kMaxDatagramBytes];
+    while (RecvUdp(s, tmp, sizeof(tmp), 0) > 0) {}
 }
 
 void TestLiveServerRelay() {
@@ -259,13 +281,48 @@ void TestLiveServerRelay() {
     h1.sessionNonce = 0xAAA1u;
     SanitizeNickname("Alice", h1.nickname);
     SendUdp(c1, srv, &h1, sizeof(h1));
-    n = RecvUdp(c1, buf, sizeof(buf), 500);
+    n = RecvPacketOfType(c1, PacketType::Welcome, buf, sizeof(buf), 500);
     Check(n >= static_cast<int>(sizeof(WelcomePacket)) &&
           ValidateHeader(buf, static_cast<size_t>(n), PacketType::Welcome),
         "Client 1 WELCOME");
     const uint8_t slot1 = reinterpret_cast<WelcomePacket*>(buf)->slotId;
 
+    // Solo 1-player Ready starts countdown, Unready cancels it.
+    RaceCommandPacket soloRc{};
+    soloRc.header = MakeHeader(PacketType::RaceCommand);
+    soloRc.slotId = slot1;
+    soloRc.cmd = static_cast<uint8_t>(RaceCmdKind::SetReady);
+    soloRc.arg = 1;
+    soloRc.sessionNonce = 0xAAA1u;
+    DrainUdp(c1);
+    SendUdp(c1, srv, &soloRc, sizeof(soloRc));
+    bool soloCountdown = false;
+    ULONGLONG soloDeadline = GetTickCount64() + 500;
+    while (GetTickCount64() < soloDeadline) {
+        int ln = RecvPacketOfType(c1, PacketType::LobbyEvent, buf, sizeof(buf), 300);
+        if (ln == sizeof(LobbyEventPacket) &&
+            reinterpret_cast<LobbyEventPacket*>(buf)->kind == static_cast<uint8_t>(LobbyEventKind::CountdownStart)) {
+            soloCountdown = true;
+            break;
+        }
+    }
+    Check(soloCountdown, "1-player Ready starts 10s Countdown");
+    soloRc.arg = 0;
+    SendUdp(c1, srv, &soloRc, sizeof(soloRc));
+    bool soloCancel = false;
+    soloDeadline = GetTickCount64() + 500;
+    while (GetTickCount64() < soloDeadline) {
+        int ln = RecvPacketOfType(c1, PacketType::LobbyEvent, buf, sizeof(buf), 300);
+        if (ln == sizeof(LobbyEventPacket) &&
+            reinterpret_cast<LobbyEventPacket*>(buf)->kind == static_cast<uint8_t>(LobbyEventKind::CountdownCancel)) {
+            soloCancel = true;
+            break;
+        }
+    }
+    Check(soloCancel, "1-player Unready cancels Countdown");
+
     // Client 2 joins.
+    DrainUdp(c1);
     HelloPacket h2{};
     h2.header = MakeHeader(PacketType::Hello);
     h2.gameVersion = kGameVersionJP;
@@ -273,19 +330,21 @@ void TestLiveServerRelay() {
     h2.sessionNonce = 0xBBB2u;
     SanitizeNickname("Bob", h2.nickname);
     SendUdp(c2, srv, &h2, sizeof(h2));
-    n = RecvUdp(c2, buf, sizeof(buf), 500);
+    n = RecvPacketOfType(c2, PacketType::Welcome, buf, sizeof(buf), 500);
     Check(n >= static_cast<int>(sizeof(WelcomePacket)) &&
           reinterpret_cast<WelcomePacket*>(buf)->peerCount == 1,
         "Client 2 WELCOME lists Client 1");
+    const uint8_t slot2 = reinterpret_cast<WelcomePacket*>(buf)->slotId;
 
     // Client 1 receives PEER_EVENT Join for Bob.
-    n = RecvUdp(c1, buf, sizeof(buf), 500);
+    n = RecvPacketOfType(c1, PacketType::PeerEvent, buf, sizeof(buf), 500);
     Check(n == sizeof(PeerEventPacket) &&
           reinterpret_cast<PeerEventPacket*>(buf)->kind == static_cast<uint8_t>(PeerEventKind::Join) &&
           std::strcmp(reinterpret_cast<PeerEventPacket*>(buf)->nickname, "Bob") == 0,
         "Client 1 receives JOIN for Bob");
 
     // Client 1 sends 22-bone STATE_PED; Client 2 receives it with nonce stripped.
+    DrainUdp(c2);
     StatePedPacket sp{};
     sp.header = MakeHeader(PacketType::StatePed);
     sp.slotId = slot1;
@@ -300,21 +359,36 @@ void TestLiveServerRelay() {
         sp.boneQuat[i] = PackQuat({ 0, 0, 0, 1 });
     const size_t pedLen = ExpectedStatePedSize(static_cast<uint8_t>(kCoreBoneCount));
     SendUdp(c1, srv, &sp, pedLen);
-    n = RecvUdp(c2, buf, sizeof(buf), 500);
+    n = RecvPacketOfType(c2, PacketType::StatePed, buf, sizeof(buf), 500);
     auto* gotPed = reinterpret_cast<StatePedPacket*>(buf);
     Check(n == static_cast<int>(pedLen) && gotPed->boneCount == kCoreBoneCount &&
           gotPed->weaponType == 17 && gotPed->sessionNonce == 0,
         "Server relays 22-bone STATE_PED with weapon and stripped nonce");
 
-    // Client 1 sends 22-bone STATE_VEHICLE; Client 2 receives it with sessionNonce stripped to 0.
+    // Race time formatting & lobby text sanitization.
+    char tbuf[24] = {};
+    FormatRaceTimeMs(0, tbuf);
+    Check(std::strcmp(tbuf, "00:00") == 0, "FormatRaceTimeMs 0 -> 00:00");
+    FormatRaceTimeMs((47u * 60u + 54u) * 1000u, tbuf);
+    Check(std::strcmp(tbuf, "47:54") == 0, "FormatRaceTimeMs 47:54");
+    FormatRaceTimeMs((65u * 60u + 12u) * 1000u, tbuf);
+    Check(std::strcmp(tbuf, "1:05:12") == 0, "FormatRaceTimeMs >1h -> 1:05:12");
+    char ltxt[kLobbyTextBufSize] = {};
+    SanitizeLobbyText("Rub Out\r\n   ", ltxt);
+    Check(std::strcmp(ltxt, "Rub Out") == 0, "SanitizeLobbyText trims control chars");
+
+    // Client 1 sends 22-bone STATE_VEHICLE with Rhino turret & cannon flag; Client 2 receives it intact.
     StateVehiclePacket sv{};
     sv.header = MakeHeader(PacketType::StateVehicle);
     sv.slotId = slot1;
     sv.skinId = 1;
     sv.sessionNonce = 0xAAA1u;
     sv.seq = 2;
-    sv.modelId = 156;
+    sv.modelId = 162; // rhino
     sv.lightSirenFlags = kVehLightHeadlightsOn | kVehLightSirenActive;
+    sv.carGunLR = 1571;
+    sv.carGunUD = 150;
+    sv.extraFlags = kVehExtraCannonFiring;
     sv.pos = { -190.0f, -470.0f, 10.7f };
     sv.vel = { 0.2f, 0.1f, 0.0f };
     sv.quat = PackQuat({ 0, 0, 0, 1 });
@@ -323,23 +397,258 @@ void TestLiveServerRelay() {
         sv.boneQuat[i] = PackQuat({ 0, 0, 0, 1 });
     const size_t vehLen = ExpectedStateVehicleSize(sv.boneCount);
     SendUdp(c1, srv, &sv, vehLen);
-    n = RecvUdp(c2, buf, sizeof(buf), 500);
+    n = RecvPacketOfType(c2, PacketType::StateVehicle, buf, sizeof(buf), 500);
     auto* gotVeh = reinterpret_cast<StateVehiclePacket*>(buf);
-    Check(n == static_cast<int>(vehLen) && gotVeh->modelId == 156 &&
-          gotVeh->boneCount == kCoreBoneCount && gotVeh->sessionNonce == 0 &&
-          (gotVeh->lightSirenFlags & kVehLightSirenActive) != 0,
-        "Server relays 22-bone STATE_VEHICLE with siren flag and stripped nonce");
+    Check(n == static_cast<int>(vehLen) && gotVeh->modelId == 162 &&
+          gotVeh->carGunLR == 1571 && gotVeh->extraFlags == kVehExtraCannonFiring &&
+          gotVeh->boneCount == kCoreBoneCount && gotVeh->sessionNonce == 0,
+        "Server relays 22-bone STATE_VEHICLE with turret, cannon flag, and stripped nonce");
+
+    // Test LobbyEvent (MissionStart) relay and RaceCommand Ready -> CountdownStart -> Unready -> CountdownCancel.
+    LobbyEventPacket lev{};
+    lev.header = MakeHeader(PacketType::LobbyEvent);
+    lev.slotId = slot1;
+    lev.kind = static_cast<uint8_t>(LobbyEventKind::MissionStart);
+    lev.sessionNonce = 0xAAA1u;
+    SanitizeLobbyText("Rub Out", lev.text);
+    DrainUdp(c2);
+    SendUdp(c1, srv, &lev, sizeof(lev));
+    bool gotMission = false;
+    for (int i = 0; i < 6; ++i) {
+        int ln = RecvPacketOfType(c2, PacketType::LobbyEvent, buf, sizeof(buf), 300);
+        if (ln == sizeof(LobbyEventPacket)) {
+            auto* ev = reinterpret_cast<LobbyEventPacket*>(buf);
+            if (ev->kind == static_cast<uint8_t>(LobbyEventKind::MissionStart) &&
+                std::strcmp(ev->text, "Rub Out") == 0 && ev->sessionNonce == 0) {
+                gotMission = true;
+                break;
+            }
+        }
+    }
+    Check(gotMission, "Server relays MissionStart LobbyEvent with stripped nonce");
+
+    RaceCommandPacket rc{};
+    rc.header = MakeHeader(PacketType::RaceCommand);
+    rc.slotId = slot1;
+    rc.cmd = static_cast<uint8_t>(RaceCmdKind::SetReady);
+    rc.arg = 1;
+    rc.sessionNonce = 0xAAA1u;
+    DrainUdp(c1);
+    DrainUdp(c2);
+    SendUdp(c1, srv, &rc, sizeof(rc));
+    rc.slotId = slot2;
+    rc.sessionNonce = 0xBBB2u;
+    SendUdp(c2, srv, &rc, sizeof(rc));
+    bool gotCountdownStart = false;
+    for (int i = 0; i < 8; ++i) {
+        int rn = RecvPacketOfType(c2, PacketType::LobbyEvent, buf, sizeof(buf), 300);
+        if (rn == sizeof(LobbyEventPacket) &&
+            reinterpret_cast<LobbyEventPacket*>(buf)->kind == static_cast<uint8_t>(LobbyEventKind::CountdownStart)) {
+            gotCountdownStart = true;
+            break;
+        }
+    }
+    Check(gotCountdownStart, "All players Ready starts 10s Countdown");
+
+    rc.arg = 0; // Client 2 unreadies -> cancels countdown
+    DrainUdp(c1);
+    SendUdp(c2, srv, &rc, sizeof(rc));
+    bool gotCountdownCancel = false;
+    for (int i = 0; i < 8; ++i) {
+        int rn = RecvPacketOfType(c1, PacketType::LobbyEvent, buf, sizeof(buf), 300);
+        if (rn == sizeof(LobbyEventPacket) &&
+            reinterpret_cast<LobbyEventPacket*>(buf)->kind == static_cast<uint8_t>(LobbyEventKind::CountdownCancel)) {
+            gotCountdownCancel = true;
+            break;
+        }
+    }
+    Check(gotCountdownCancel, "Unready cancels active Countdown");
+
+    // Re-ready both and let full 10s countdown launch RaceStart -> test Finish, Undo, DQ, Reconnect, ResetVote.
+    DrainUdp(c1);
+    DrainUdp(c2);
+    rc.arg = 1;
+    rc.slotId = slot2;
+    rc.sessionNonce = 0xBBB2u;
+    SendUdp(c2, srv, &rc, sizeof(rc));
+    bool gotRaceStart = false;
+    uint32_t startSeq = 0;
+    ULONGLONG lastHbMs = 0;
+    const ULONGLONG startDeadline = GetTickCount64() + 11500;
+    while (GetTickCount64() < startDeadline) {
+        const ULONGLONG now = GetTickCount64();
+        if (now - lastHbMs >= 1500) {
+            lastHbMs = now;
+            HeartbeatPacket hb1{};
+            hb1.header = MakeHeader(PacketType::Heartbeat);
+            hb1.slotId = slot1;
+            hb1.sessionNonce = 0xAAA1u;
+            SendUdp(c1, srv, &hb1, sizeof(hb1));
+            HeartbeatPacket hb2{};
+            hb2.header = MakeHeader(PacketType::Heartbeat);
+            hb2.slotId = slot2;
+            hb2.sessionNonce = 0xBBB2u;
+            SendUdp(c2, srv, &hb2, sizeof(hb2));
+        }
+        int rn = RecvPacketOfType(c1, PacketType::RaceState, buf, sizeof(buf), 500);
+        if (rn > 0 && ValidateRaceState(*reinterpret_cast<const RaceStatePacket*>(buf), static_cast<size_t>(rn))) {
+            const auto* rs = reinterpret_cast<const RaceStatePacket*>(buf);
+            if (static_cast<RacePhase>(rs->phase) == RacePhase::Running && rs->startSeq >= 1) {
+                gotRaceStart = true;
+                startSeq = rs->startSeq;
+                break;
+            }
+        }
+    }
+    Check(gotRaceStart && startSeq == 1, "10s countdown transitions to Running with startSeq=1");
+
+    auto findRow = [](const RaceStatePacket& rs, const char* nick) -> const RaceRowWire* {
+        for (uint8_t i = 0; i < rs.rowCount; ++i) {
+            if (_stricmp(rs.rows[i].nickname, nick) == 0)
+                return &rs.rows[i];
+        }
+        return nullptr;
+    };
+
+    // Alice finishes, then undoes, then finishes again.
+    RaceCommandPacket fin{};
+    fin.header = MakeHeader(PacketType::RaceCommand);
+    fin.slotId = slot1;
+    fin.cmd = static_cast<uint8_t>(RaceCmdKind::ToggleFinish);
+    fin.sessionNonce = 0xAAA1u;
+    Sleep(150);
+    DrainUdp(c1);
+    SendUdp(c1, srv, &fin, sizeof(fin));
+    bool aliceFinished = false;
+    uint32_t aliceTime = 0;
+    if (RecvPacketOfType(c1, PacketType::RaceState, buf, sizeof(buf), 800) > 0) {
+        const auto* rs = reinterpret_cast<const RaceStatePacket*>(buf);
+        const auto* row = findRow(*rs, "Alice");
+        if (row && static_cast<RaceRowStatus>(row->status) == RaceRowStatus::Finished && row->finishTimeMs > 0) {
+            aliceFinished = true;
+            aliceTime = row->finishTimeMs;
+        }
+    }
+    Check(aliceFinished, "ToggleFinish records Alice Finished time");
+
+    DrainUdp(c1);
+    SendUdp(c1, srv, &fin, sizeof(fin));
+    bool aliceUndone = false;
+    if (RecvPacketOfType(c1, PacketType::RaceState, buf, sizeof(buf), 800) > 0) {
+        const auto* rs = reinterpret_cast<const RaceStatePacket*>(buf);
+        const auto* row = findRow(*rs, "Alice");
+        if (row && static_cast<RaceRowStatus>(row->status) == RaceRowStatus::InProgress && row->finishTimeMs == 0) {
+            aliceUndone = true;
+        }
+    }
+    Check(aliceUndone, "Second ToggleFinish undoes Alice back to InProgress");
+
+    Sleep(80);
+    DrainUdp(c1);
+    SendUdp(c1, srv, &fin, sizeof(fin));
+    bool aliceFinishedAgain = false;
+    if (RecvPacketOfType(c1, PacketType::RaceState, buf, sizeof(buf), 800) > 0) {
+        const auto* rs = reinterpret_cast<const RaceStatePacket*>(buf);
+        const auto* row = findRow(*rs, "Alice");
+        if (row && static_cast<RaceRowStatus>(row->status) == RaceRowStatus::Finished && row->finishTimeMs >= aliceTime) {
+            aliceFinishedAgain = true;
+            aliceTime = row->finishTimeMs;
+        }
+    }
+    Check(aliceFinishedAgain, "Third ToggleFinish re-records Alice finish time");
+
+    // Alice (Finished) and Bob (InProgress) disconnect -> Alice keeps time, Bob becomes DQ.
+    GoodbyePacket bye1{};
+    bye1.header = MakeHeader(PacketType::Goodbye);
+    bye1.slotId = slot1;
+    bye1.sessionNonce = 0xAAA1u;
+    DrainUdp(c2);
+    SendUdp(c1, srv, &bye1, sizeof(bye1));
+    bool aliceKeptOnLeave = false;
+    if (RecvPacketOfType(c2, PacketType::RaceState, buf, sizeof(buf), 800) > 0) {
+        const auto* rs = reinterpret_cast<const RaceStatePacket*>(buf);
+        const auto* row = findRow(*rs, "Alice");
+        if (row && static_cast<RaceRowStatus>(row->status) == RaceRowStatus::Finished &&
+            row->finishTimeMs == aliceTime && (row->flags & kRaceRowConnected) == 0) {
+            aliceKeptOnLeave = true;
+        }
+    }
+    Check(aliceKeptOnLeave, "Finished player keeps time on disconnect");
+
+    // Reconnect Alice, then disconnect Bob (InProgress -> DQ).
+    h1.sessionNonce = 0xAAA9u;
+    DrainUdp(c1);
+    SendUdp(c1, srv, &h1, sizeof(h1));
+    n = RecvPacketOfType(c1, PacketType::Welcome, buf, sizeof(buf), 500);
+    const uint8_t slot1b = (n >= static_cast<int>(sizeof(WelcomePacket)))
+        ? reinterpret_cast<WelcomePacket*>(buf)->slotId : kInvalidSlot;
+    GoodbyePacket bye2{};
+    bye2.header = MakeHeader(PacketType::Goodbye);
+    bye2.slotId = slot2;
+    bye2.sessionNonce = 0xBBB2u;
+    DrainUdp(c1);
+    SendUdp(c2, srv, &bye2, sizeof(bye2));
+    bool bobDq = false;
+    if (RecvPacketOfType(c1, PacketType::RaceState, buf, sizeof(buf), 800) > 0) {
+        const auto* rs = reinterpret_cast<const RaceStatePacket*>(buf);
+        const auto* row = findRow(*rs, "Bob");
+        if (row && static_cast<RaceRowStatus>(row->status) == RaceRowStatus::DQ)
+            bobDq = true;
+    }
+    Check(bobDq, "InProgress player becomes DQ on disconnect");
+
+    // Bob reconnects -> resumes as InProgress.
+    h2.sessionNonce = 0xBBB9u;
+    DrainUdp(c2);
+    SendUdp(c2, srv, &h2, sizeof(h2));
+    n = RecvPacketOfType(c2, PacketType::Welcome, buf, sizeof(buf), 500);
+    const uint8_t slot2b = (n >= static_cast<int>(sizeof(WelcomePacket)))
+        ? reinterpret_cast<WelcomePacket*>(buf)->slotId : kInvalidSlot;
+    bool bobResumed = false;
+    if (RecvPacketOfType(c2, PacketType::RaceState, buf, sizeof(buf), 800) > 0) {
+        const auto* rs = reinterpret_cast<const RaceStatePacket*>(buf);
+        const auto* row = findRow(*rs, "Bob");
+        if (row && static_cast<RaceRowStatus>(row->status) == RaceRowStatus::InProgress)
+            bobResumed = true;
+    }
+    Check(bobResumed, "Reconnecting DQ player resumes as InProgress");
+
+    // Host (Alice slot1b) resets immediately -> back to Idle.
+    RaceCommandPacket rst{};
+    rst.header = MakeHeader(PacketType::RaceCommand);
+    rst.slotId = slot1b;
+    rst.cmd = static_cast<uint8_t>(RaceCmdKind::RequestReset);
+    rst.arg = 1;
+    rst.sessionNonce = 0xAAA9u;
+    DrainUdp(c2);
+    SendUdp(c1, srv, &rst, sizeof(rst));
+    bool resetToIdle = false;
+    if (RecvPacketOfType(c2, PacketType::RaceState, buf, sizeof(buf), 800) > 0) {
+        const auto* rs = reinterpret_cast<const RaceStatePacket*>(buf);
+        if (static_cast<RacePhase>(rs->phase) == RacePhase::Idle && rs->raceId >= 2)
+            resetToIdle = true;
+    }
+    Check(resetToIdle, "Host RequestReset returns race to Idle");
 
     // Client 1 sends GOODBYE; Client 2 receives LEAVE.
     GoodbyePacket bye{};
     bye.header = MakeHeader(PacketType::Goodbye);
-    bye.slotId = slot1;
-    bye.sessionNonce = 0xAAA1u;
+    bye.slotId = slot1b;
+    bye.sessionNonce = 0xAAA9u;
+    DrainUdp(c2);
     SendUdp(c1, srv, &bye, sizeof(bye));
-    n = RecvUdp(c2, buf, sizeof(buf), 500);
-    Check(n == sizeof(PeerEventPacket) &&
-          reinterpret_cast<PeerEventPacket*>(buf)->kind == static_cast<uint8_t>(PeerEventKind::Leave),
-        "Client 2 receives LEAVE on GOODBYE");
+    bool gotLeave = false;
+    const ULONGLONG leaveDeadline = GetTickCount64() + 800;
+    while (GetTickCount64() < leaveDeadline) {
+        n = RecvPacketOfType(c2, PacketType::PeerEvent, buf, sizeof(buf), 300);
+        if (n == sizeof(PeerEventPacket) &&
+            reinterpret_cast<PeerEventPacket*>(buf)->kind == static_cast<uint8_t>(PeerEventKind::Leave)) {
+            gotLeave = true;
+            break;
+        }
+    }
+    Check(gotLeave, "Client 2 receives LEAVE on GOODBYE");
+    (void)slot2b;
 
     // Fuzz malformed packets against live server (must not crash or stall valid peers).
     SOCKET fuzz = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
@@ -353,7 +662,7 @@ void TestLiveServerRelay() {
     badProto.header.protocolVersion = 99;
     badProto.gameVersion = kGameVersionJP;
     SendUdp(fuzz, srv, &badProto, sizeof(badProto));
-    n = RecvUdp(fuzz, buf, sizeof(buf), 300);
+    n = RecvPacketOfType(fuzz, PacketType::Reject, buf, sizeof(buf), 500);
     Check(n == sizeof(RejectPacket) &&
           reinterpret_cast<RejectPacket*>(buf)->reason == static_cast<uint8_t>(RejectReason::VersionMismatch),
         "Server rejects mismatched protocolVersion cleanly");
@@ -389,16 +698,18 @@ void TestLiveServerRelay() {
         std::snprintf(nm, sizeof(nm), "Stress%d", i);
         SanitizeNickname(nm, h.nickname);
         SendUdp(s, srv, &h, sizeof(h));
-        n = RecvUdp(s, buf, sizeof(buf), 500);
+        n = RecvPacketOfType(s, PacketType::Welcome, buf, sizeof(buf), 500);
         if (n < static_cast<int>(sizeof(WelcomePacket)) ||
             !ValidateHeader(buf, static_cast<size_t>(n), PacketType::Welcome)) {
             Check(false, "Room fill peer WELCOME");
             break;
         }
         if (i == 18) {
-            // Peer #20 receives Welcome(18) + spillover Meta carrying activeCount == 20.
-            for (int m = 0; m < 4; ++m) {
-                int mn = RecvUdp(s, buf, sizeof(buf), 300);
+            // Peer #20 receives Welcome(18) + spillover Meta carrying activeCount == 20
+            // plus LobbyEvent and chunked RaceState packets.
+            const ULONGLONG metaDeadline = GetTickCount64() + 1000;
+            while (GetTickCount64() < metaDeadline) {
+                int mn = RecvPacketOfType(s, PacketType::PeerEvent, buf, sizeof(buf), 400);
                 if (mn == sizeof(PeerEventPacket) &&
                     reinterpret_cast<PeerEventPacket*>(buf)->activeCount == 20) {
                     gotOverflowMeta = true;
@@ -417,7 +728,7 @@ void TestLiveServerRelay() {
     hFull.sessionNonce = 0x9999u;
     SanitizeNickname("TooMany", hFull.nickname);
     SendUdp(overflow, srv, &hFull, sizeof(hFull));
-    n = RecvUdp(overflow, buf, sizeof(buf), 500);
+    n = RecvPacketOfType(overflow, PacketType::Reject, buf, sizeof(buf), 500);
     Check(n == sizeof(RejectPacket) &&
           reinterpret_cast<RejectPacket*>(buf)->reason == static_cast<uint8_t>(RejectReason::RoomFull),
         "21st peer rejected with RoomFull after fuzzing");

@@ -2,7 +2,7 @@
 
 Display opponents in singleplayer **Grand Theft Auto: Vice City** speedrun races as half-transparent, display-only ghosts with ASCII English nametags.
 
-> **Status:** Phase 4 (JP 2004 release candidate, Protocol v3). Full private `gta3.img` ped/weapon/vehicle/wheel rendering, live 22-bone on-foot & driving animations, car colors, doors/damage, headlights, flashing sirens, cellphone prop, replay freeze, bilingual UI, and hardened UDP relay server. INTL 1.0 support is planned for Phase 5.
+> **Status:** v0.5.0 (JP 2004, Protocol v4). Private `gta3.img` ped/weapon/vehicle/wheel rendering, live 22-bone on-foot & driving animations, Rhino turret & Firetruck water cannon sync, car colors, doors/damage, headlights, flashing sirens, cellphone prop, replay freeze, `F7` lobby/scoreboard with Ready/10s countdown/auto-New-Game/`F9` finish/unanimous reset vote, automatic `Race[YYYY-MM-DD-HH-MM].txt` export on quit, bilingual UI, and hardened UDP relay server. INTL 1.0 support is planned for Phase 5.
 
 [简体中文说明](README.zh-CN.md)
 
@@ -10,7 +10,8 @@ Display opponents in singleplayer **Grand Theft Auto: Vice City** speedrun races
 
 - **Zero speedrun interference:** Never calls `CStreaming::RequestModel`, never allocates entities in `CWorld`/`CPools`, never calls `CGeneral::GetRandomNumber()`, zero collision, zero audio, zero particle FX, zero radar blips, and zero game corona/point-light writes. Verified live (`CStreamingChk UNCHANGED`).
 - **Private read-only assets:** Streams peds, weapons (incl. `cellphone`), vehicles (`130–236`), `models\generic\wheels.{TXD,DFF}`, and `data\carcols.dat` through a bounded LRU cache (`32` peds / `24` weapons / `24` vehicles, max `1` load per frame).
-- **Live pose & vehicle sync:** Quantized 22-bone `HAnim` local rotations (both on-foot and driving/bike-leaning/drive-by), vehicle colors, steering/wheel spin, bike lean, heli rotors, boat props, swinging doors, damaged/missing panels, plus visual-only headlights and flashing sirens.
+- **Live pose & vehicle sync:** Quantized 22-bone `HAnim` local rotations (both on-foot and driving/bike-leaning/drive-by), vehicle colors, steering/wheel spin, bike lean, heli rotors, boat props, Rhino turret & Firetruck water cannon, swinging doors, damaged/missing panels, plus visual-only headlights and flashing sirens.
+- **Race lobby & scoreboard (`F7` / `F9`):** Persistent scoreboard (`Name` / `Time`, keeping `FINISHED` times and marking mid-race disconnects as `DQ`), bilingual lobby event feed (join/leave, untranslated mission starts, wasted/busted, finish/undo/DQ, countdown/start/reset votes), universal `MM:SS` / `H:MM:SS` timer, 10 s synchronized Ready countdown (auto-starts New Game from menu or in-game, allows 1 player for solo testing), host reset / unanimous non-host reset vote, and automatic UTF-8 `Race[YYYY-MM-DD-HH-MM].txt` export on quit.
 - **Replay freeze:** Playing a replay (`F1`–`F3`) keeps your ghost parked at its last pre-replay spot instead of teleporting to the replay camera.
 - **Bilingual UI:** Native Win32 settings/connect panel (`EN` / `简体中文`, `Language=auto` detects Windows UI language).
 - **Compatibility:** Compatible with `SpeedrunSilentPatchVC.asi` (SSP), `zz_VC-LocalUserFiles.asi` (uses absolute paths only), and `d3d8to9` wrappers (standard D3D8 states through `RwD3D8SetRenderState`).
@@ -32,7 +33,7 @@ Display opponents in singleplayer **Grand Theft Auto: Vice City** speedrun races
    ```
 5. **Router port forwarding (for internet races):** Forward external **UDP `27888`** to the host PC's LAN IP (`UDP` only; TCP is not used). Share your public IP (or use Tailscale/ZeroTier/Radmin VPN if behind CGNAT).
 
-> Every player and the server must run the same `protocolVersion` (`3`) and `gameVersion` (`JP`). Mismatched clients are rejected at handshake.
+> Every player and the server must run the same `protocolVersion` (`4`) and `gameVersion` (`JP`). Mismatched clients are rejected at handshake.
 
 ## Default Hotkeys (`VCGhostRace.ini`)
 
@@ -40,7 +41,9 @@ Display opponents in singleplayer **Grand Theft Auto: Vice City** speedrun races
 
 | Action | Default | INI Key |
 | --- | --- | --- |
-| Open / close panel | `F8` | `TogglePanel` |
+| Open / close settings panel | `F8` | `TogglePanel` |
+| Open / close lobby & scoreboard | `F7` | `ToggleLobby` |
+| Finish / undo finish run | `F9` | `ToggleFinish` |
 | Toggle ghosts on/off | `Ctrl+Shift+G` | `ToggleGhosts` |
 | Cycle nametag mode | `Ctrl+Shift+N` | `CycleNametags` |
 
@@ -60,7 +63,7 @@ Nametag modes: `0` = Hidden behind walls, `1` = Shown behind walls within 100 un
 Requires Visual Studio C++ Build Tools (x86):
 
 - `build.bat` builds all 5 targets into `build\` (`VCGhostRaceProbe.asi`, `VCGhostRaceServer.exe`, `VCGhostRace.asi`, `loopback_check.exe`, `fake_peer.exe`) with `/W4 /WX /O2 /MT`.
-- `package_release.bat` builds, runs `loopback_check.exe`, and creates `release\VCGhostRace-JP-v0.4.0.zip`.
+- `package_release.bat` builds, runs `loopback_check.exe`, and creates `release\VCGhostRace-JP-v0.5.0.zip`.
 
 ## Troubleshooting
 
@@ -72,6 +75,6 @@ Requires Visual Studio C++ Build Tools (x86):
 ## Documentation
 
 - [Architecture](docs/ARCHITECTURE.md)
-- [Protocol Specification (v3)](docs/PROTOCOL.md)
+- [Protocol Specification (v4)](docs/PROTOCOL.md)
 - [Verified JP Addresses & Compatibility](docs/JP_ADDRESSES.md)
 - [Future Replay Format (VCTAS note)](docs/FUTURE_REPLAY_FORMAT.md)

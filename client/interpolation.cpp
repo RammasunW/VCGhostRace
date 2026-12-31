@@ -53,6 +53,9 @@ bool PeerInterpolator::Evaluate(uint64_t nowMs, GhostRenderState& out) const {
         for (int di = 0; di < 6; ++di) out.doorAngles[di] = base.doorAngles[di];
         out.panelDamageFlags = base.panelDamageFlags;
         out.missingMask = base.missingMask;
+        out.carGunLR = base.carGunLR;
+        out.carGunUD = base.carGunUD;
+        out.extraFlags = base.extraFlags;
         out.visible = (base.stateFlags & kFlagHiddenMask) == 0;
     };
 
@@ -126,6 +129,8 @@ bool PeerInterpolator::Evaluate(uint64_t nowMs, GhostRenderState& out) const {
                 out.wheelRot[wi] = LerpAngleWrapped(a.wheelRot[wi], b.wheelRot[wi], t);
             for (int di = 0; di < 6; ++di)
                 out.doorAngles[di] = a.doorAngles[di] + (b.doorAngles[di] - a.doorAngles[di]) * t;
+            out.carGunLR = LerpAngleWrapped(a.carGunLR, b.carGunLR, t);
+            out.carGunUD = a.carGunUD + (b.carGunUD - a.carGunUD) * t;
 
             if (a.boneCount == b.boneCount && b.boneCount > 0 && b.boneCount <= kMaxBones) {
                 out.pelvisOffset = {

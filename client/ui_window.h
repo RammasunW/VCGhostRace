@@ -13,6 +13,7 @@ struct UiCallbacks {
     std::function<void()> onSaveConfig;
     std::function<void(const ClientConfig&)> onConnect;
     std::function<void()> onDisconnect;
+    std::function<void()> onOpenLobby;
     std::function<NetStatus()> getNetStatus;
 };
 
@@ -62,8 +63,10 @@ private:
     HWND grpHk_ = nullptr, lblHkPanel_ = nullptr, edtHkPanel_ = nullptr;
     HWND lblHkGhosts_ = nullptr, edtHkGhosts_ = nullptr;
     HWND lblHkNametags_ = nullptr, edtHkNametags_ = nullptr;
+    HWND lblHkLobby_ = nullptr, edtHkLobby_ = nullptr;
+    HWND lblHkFinish_ = nullptr, edtHkFinish_ = nullptr;
     HWND lblHkHint_ = nullptr;
-    HWND btnConnect_ = nullptr, btnSave_ = nullptr, btnHide_ = nullptr;
+    HWND btnConnect_ = nullptr, btnSave_ = nullptr, btnLobby_ = nullptr, btnHide_ = nullptr;
     HWND lblStatus_ = nullptr;
 };
 

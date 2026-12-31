@@ -1,10 +1,10 @@
-# VCGhostRace — Wire Protocol (v3)
+# VCGhostRace — Wire Protocol (v4)
 
 - **Transport:** UDP, single port per server instance (default `27888`), one room per server, no password.
 - **Endianness:** Little-endian, `#pragma pack(push, 1)`.
 - **Max datagram size:** `512` bytes. Oversized packets are dropped immediately.
 - **Magic:** `0x52474356` (`"VCGR"`).
-- **Version lock:** `protocolVersion` (`uint16_t = 3`) + `gameVersion` (`1 = JP 2004`, `2 = INTL 1.0`). Mismatched clients receive `REJECT` and cannot join.
+- **Version lock:** `protocolVersion` (`uint16_t = 4`) + `gameVersion` (`1 = JP 2004`, `2 = INTL 1.0`). Mismatched clients receive `REJECT` and cannot join.
 - **Nickname:** Up to `23` ASCII characters in `[A-Za-z0-9 _.-]`, stored in `char nickname[24]` (null-terminated).
 
 ## Adaptive Send Rate
@@ -34,8 +34,12 @@ The server broadcasts `recommendedTickHz` based on active room size `N`:
    - `modelId` (`130–236`), `lightSirenFlags` (headlights on, broken FL/FR/RL/RR bits, siren active).
    - `pos[3]`, `vel[3]` (from `CVehicle::m_vecMoveSpeed`, **not** `CPed`), `quat` (`uint32_t`).
    - `steerAngle`, `bikeLean`, `rotorAngle`, `wheelRot[4]`, `doorAngles[6]`, `reserved` (`missingMask`: bits `0–5` missing doors, `6–7` missing front/rear bumper), `panelDamageFlags` (bits `0–6` damaged panels, `8–13` damaged doors), `driverTorsoQuat`.
+   - `carGunLR` / `carGunUD` (`int16_t`, `rad * 1000`, Rhino turret & Firetruck water cannon), `extraFlags` (`bit 0 = kVehExtraCannonFiring`).
    - `boneCount` (`0–24`), `pelvisOffset[3]` (`int16_t`, mm), `boneQuat[boneCount]` (`uint32_t` each — live driving/leaning/drive-by animation).
 8. **`HEARTBEAT` (C↔S):** Keeps slot alive (default timeout `8000` ms) and carries `recommendedTickHz`, `activeCount`, and RTT echo timestamp.
+9. **`RACE_COMMAND` (C→S):** `SetReady` (`0/1`), `RequestReset` (`0/1`; host resets immediately, non-host unanimous vote), `ToggleFinish` (`F9`, toggles `IN PROGRESS` ↔ `FINISHED` with universal server time).
+10. **`RACE_STATE` (S→C, chunked up to `14` rows/datagram):** Authoritative phase (`Idle` / `Countdown` / `Running`), `hostSlotId`, `raceId`, `countdownRemainMs`, `elapsedMs`, `startSeq` (clients trigger New Game once when incremented), and persistent scoreboard rows (`NotReady`, `Ready`, `InProgress`, `Finished`, `DQ`).
+11. **`LOBBY_EVENT` (C→S→All):** Server-generated (`PlayerJoin`, `PlayerLeave`, `RaceFinish`, `RaceUndoFinish`, `RaceDQ`, `CountdownStart`, `CountdownCancel`, `RaceStart`, `RaceReset`, `ResetVote`) and client-originated (`MissionStart` with untranslated title, `Wasted`, `Busted`).
 
 ## Replay Freeze & Validation
 

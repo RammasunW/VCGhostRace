@@ -128,10 +128,11 @@ private:
         FrameRef wheelDummies[6]{};
         // Doors: 0=bonnet, 1=boot, 2=FL, 3=FR, 4=RL, 5=RR
         FrameRef doors[6]{};
-        // Heli / boat / bike moving frames
+        // Heli / boat / bike / turret moving frames
         FrameRef topRotor{};
         FrameRef rearRotor{};
         FrameRef boatProp{};
+        FrameRef windscreenTurret{};
         FrameRef bikeChassis{};
         FrameRef bikeForksFront{};
         FrameRef bikeHandlebars{};

@@ -965,6 +965,7 @@ GhostAssets::CachedVehicle* GhostAssets::GetOrLoadVehicle(uint16_t modelId) {
             else if (nm == "toprotor") saveRef(v->topRotor);
             else if (nm == "rearrotor" || nm == "backrotor") saveRef(v->rearRotor);
             else if (nm == "boat_moving_hi") saveRef(v->boatProp);
+            else if (nm == "windscreen_dummy") saveRef(v->windscreenTurret);
             else if (nm == "chassis_dummy") saveRef(v->bikeChassis);
             else if (nm == "forks_front") saveRef(v->bikeForksFront);
             else if (nm == "handlebars") saveRef(v->bikeHandlebars);
@@ -1264,6 +1265,9 @@ void GhostAssets::UpdateVehicleHierarchy(CachedVehicle& veh, const GhostRenderSt
                 setLocalRot(veh.doors[d], kAxis[d], ghost.doorAngles[d] * kSign[d]);
             }
         }
+        if (veh.modelId == 162 && veh.windscreenTurret.frame) { // Rhino tank turret
+            setLocalRot(veh.windscreenTurret, 2, ghost.carGunLR);
+        }
     } else if (veh.kind == VehicleKind::RealHeli) {
         setLocalRot(veh.topRotor, 2, ghost.rotorAngle);
         setLocalRot(veh.rearRotor, 0, ghost.rotorAngle);
@@ -1368,13 +1372,16 @@ void GhostAssets::RenderClumpTranslucent(void* clump, uint8_t alpha, bool depthP
     matCtx.alpha = alpha;
     forAllAtomics(clump, &ApplyAlphaAtomicCB, &matCtx);
 
-    d3dSet(kD3drsAlphaTestEnable, 0u);
-    d3dSet(kD3drsAlphaRef, 0u);
-    setState(kRwRenderStateZWriteEnable, reinterpret_cast<void*>(alpha >= 250 ? 1 : 0));
+    // Keep alpha blending active even at 100% opacity so alpha-cutout/blur textures
+    // (helicopter rotor blades, glass, foliage-like ped cards) never turn into solid black quads.
+    const bool opaqueGhost = (alpha >= 250);
+    d3dSet(kD3drsAlphaTestEnable, opaqueGhost ? 1u : 0u);
+    d3dSet(kD3drsAlphaRef, opaqueGhost ? 16u : 0u);
+    setState(kRwRenderStateZWriteEnable, reinterpret_cast<void*>(opaqueGhost ? 1 : 0));
     setState(kRwRenderStateVertexAlphaEnable, reinterpret_cast<void*>(1));
     setState(kRwRenderStateSrcBlend, reinterpret_cast<void*>(kRwBlendSrcAlpha));
     setState(kRwRenderStateDestBlend, reinterpret_cast<void*>(kRwBlendInvSrcAlpha));
-    d3dSet(kD3drsAlphaBlendEnable, alpha >= 250 ? 0u : 1u);
+    d3dSet(kD3drsAlphaBlendEnable, 1u);
     RenderClumpRaw(clump);
 
     RestoreSavedMaterials(matCtx.saved);
@@ -1471,7 +1478,8 @@ void GhostAssets::RenderVehicleEffects(const CachedVehicle& veh, const GhostRend
     SirenVisualDef siren{};
     const bool hasSiren = ((ghost.lightSirenFlags & kVehLightSirenActive) != 0) &&
                           GetVehicleSirenDef(ghost.modelId, siren);
-    if (!hasHeadlights && !hasSiren)
+    const bool hasCannon = (ghost.modelId == 137) && ((ghost.extraFlags & kVehExtraCannonFiring) != 0);
+    if (!hasHeadlights && !hasSiren && !hasCannon)
         return;
 
     auto setState = reinterpret_cast<RwRenderStateSetFn>(addr_->rwRenderStateSet);
@@ -1545,6 +1553,31 @@ void GhostAssets::RenderVehicleEffects(const CachedVehicle& veh, const GhostRend
         } else if (phase) {
             DrawGlowDisc(p1, camPos, 0.42f, MakeColor(glowA, siren.r1, siren.g1, siren.b1),
                 MakeColor(0, siren.r1, siren.g1, siren.b1));
+        }
+    }
+    if (hasCannon) {
+        // Visual-only firetruck water jet (no CWaterCannons pool writes, no physics/audio).
+        const float lr = ghost.carGunLR;
+        const float ud = ghost.carGunUD;
+        Vec3 localOrigin{ 0.0f, 1.5f, 1.9f };
+        Vec3 localTip{ std::sin(lr) * std::cos(ud), std::cos(lr) * std::cos(ud), std::sin(ud) };
+        Vec3 originW = TransformPoint(rootWorld, localOrigin);
+        Vec3 dirW = NormalizeVec({
+            localTip.x * rootWorld.right.x + localTip.y * rootWorld.up.x + localTip.z * rootWorld.at.x,
+            localTip.x * rootWorld.right.y + localTip.y * rootWorld.up.y + localTip.z * rootWorld.at.y,
+            localTip.x * rootWorld.right.z + localTip.y * rootWorld.up.z + localTip.z * rootWorld.at.z
+        }, { 0.0f, 1.0f, 0.1f });
+        for (int i = 0; i < 12; ++i) {
+            const float dist = 0.8f + static_cast<float>(i) * 1.4f;
+            const float drop = 0.018f * dist * dist;
+            Vec3 p{
+                originW.x + dirW.x * dist,
+                originW.y + dirW.y * dist,
+                originW.z + dirW.z * dist - drop
+            };
+            const uint8_t jetA = static_cast<uint8_t>((glowA * (13 - i)) / 15u);
+            DrawGlowDisc(p, camPos, 0.22f + static_cast<float>(i) * 0.045f,
+                MakeColor(jetA, 210, 238, 255), MakeColor(0, 140, 200, 255));
         }
     }
 
@@ -1793,13 +1826,15 @@ void GhostAssets::RenderGhost(const GhostRenderState& ghost, uint8_t alpha, bool
         if (driverWep) forAllAtomics(driverWep->clump, &ApplyAlphaAtomicCB, &matCtx);
 
         // Pass 2: alpha-blended color pass for vehicle + wheels + seated driver.
-        d3dSet(kD3drsAlphaTestEnable, 0u);
-        d3dSet(kD3drsAlphaRef, 0u);
-        setState(kRwRenderStateZWriteEnable, reinterpret_cast<void*>(alpha >= 250 ? 1 : 0));
+        // Keep alpha blending active even at 100% opacity so helicopter rotors/glass never turn black.
+        const bool opaqueGhost = (alpha >= 250);
+        d3dSet(kD3drsAlphaTestEnable, opaqueGhost ? 1u : 0u);
+        d3dSet(kD3drsAlphaRef, opaqueGhost ? 16u : 0u);
+        setState(kRwRenderStateZWriteEnable, reinterpret_cast<void*>(opaqueGhost ? 1 : 0));
         setState(kRwRenderStateVertexAlphaEnable, reinterpret_cast<void*>(1));
         setState(kRwRenderStateSrcBlend, reinterpret_cast<void*>(kRwBlendSrcAlpha));
         setState(kRwRenderStateDestBlend, reinterpret_cast<void*>(kRwBlendInvSrcAlpha));
-        d3dSet(kD3drsAlphaBlendEnable, alpha >= 250 ? 0u : 1u);
+        d3dSet(kD3drsAlphaBlendEnable, 1u);
 
         RenderClumpRaw(veh->clump);
         if (wheelAtomic) {

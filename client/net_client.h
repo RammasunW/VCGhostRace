@@ -53,6 +53,9 @@ struct LocalSnapshot {
     float doorAngles[6]{};
     uint16_t panelDamageFlags = 0;
     uint8_t missingMask = 0;
+    float carGunLR = 0.0f;
+    float carGunUD = 0.0f;
+    uint8_t extraFlags = 0;
     Quat driverTorsoQuat{ 0.0f, 0.0f, 0.0f, 1.0f };
     Vec3 pos{};
     Vec3 vel{};
@@ -60,6 +63,37 @@ struct LocalSnapshot {
     Vec3 pelvisOffset{};
     uint8_t boneCount = 0;
     Quat boneQuat[kMaxBones]{};
+};
+
+struct RaceRowView {
+    uint8_t slotId = kInvalidSlot;
+    RaceRowStatus status = RaceRowStatus::NotReady;
+    bool connected = false;
+    bool votedReset = false;
+    uint32_t finishTimeMs = 0;
+    char nickname[kNicknameBufSize] = {};
+};
+
+struct RaceStateView {
+    bool valid = false;
+    RacePhase phase = RacePhase::Idle;
+    uint8_t hostSlotId = kInvalidSlot;
+    uint8_t mySlotId = kInvalidSlot;
+    bool resetVoteActive = false;
+    uint32_t raceId = 0;
+    uint32_t startSeq = 0;
+    uint32_t countdownRemainMs = 0; // smoothly updated with local clock
+    uint32_t elapsedMs = 0;         // smoothly updated with local clock
+    std::vector<RaceRowView> rows;
+};
+
+struct LobbyEventItem {
+    uint32_t seq = 0;
+    SYSTEMTIME localTime{};
+    LobbyEventKind kind = LobbyEventKind::PlayerJoin;
+    uint32_t timeMs = 0;
+    char nickname[kNicknameBufSize] = {};
+    char text[kLobbyTextBufSize] = {};
 };
 
 class NetClient {
@@ -78,6 +112,12 @@ public:
     void SubmitLocalSample(const LocalSnapshot& sample);
     void GetRenderStates(uint64_t nowMs, std::vector<GhostRenderState>& out);
     NetStatus GetStatus();
+
+    void QueueRaceCommand(RaceCmdKind cmd, uint8_t arg = 0);
+    void QueueLobbyEvent(LobbyEventKind kind, const char* text = nullptr);
+    RaceStateView GetRaceState(uint64_t nowMs);
+    void GetLobbyEvents(std::vector<LobbyEventItem>& out);
+    uint32_t GetLobbyEventSeq();
 
 private:
     struct PeerEntry {
@@ -118,6 +158,25 @@ private:
     std::deque<LoopbackItem> loopbackQueue_;
     PeerInterpolator loopbackInterp_;
     uint32_t loopbackSeq_ = 0;
+
+    struct PendingRaceCmd {
+        RaceCmdKind cmd;
+        uint8_t arg;
+    };
+    struct PendingLobbyEvt {
+        LobbyEventKind kind;
+        char text[kLobbyTextBufSize];
+    };
+    std::deque<PendingRaceCmd> pendingCmds_;
+    std::deque<PendingLobbyEvt> pendingEvents_;
+
+    RaceStateView raceState_{};
+    uint64_t raceStateRecvMs_ = 0;
+    uint32_t assemblingRaceId_ = 0;
+    uint8_t assemblingPartsMask_ = 0;
+    std::vector<RaceRowView> assemblingRows_;
+    std::vector<LobbyEventItem> lobbyEvents_;
+    uint32_t lobbyEventSeq_ = 0;
 
     bool skipJoinOnDestroy_ = false;
     SOCKET sock_ = INVALID_SOCKET;

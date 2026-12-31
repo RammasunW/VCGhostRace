@@ -2,12 +2,13 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 
 namespace vcgr {
 
 inline constexpr uint32_t kProtocolMagic = 0x52474356u; // "VCGR"
-inline constexpr uint16_t kProtocolVersion = 3u;
+inline constexpr uint16_t kProtocolVersion = 4u;
 inline constexpr size_t kMaxDatagramBytes = 512u;
 inline constexpr size_t kMaxNicknameLen = 23u;
 inline constexpr size_t kNicknameBufSize = 24u;
@@ -60,7 +61,54 @@ enum class PacketType : uint8_t {
     StatePed = 6,
     StateVehicle = 7,
     Heartbeat = 8,
+    RaceCommand = 9,
+    RaceState = 10,
+    LobbyEvent = 11,
 };
+
+enum class RacePhase : uint8_t {
+    Idle = 0,
+    Countdown = 1,
+    Running = 2,
+};
+
+enum class RaceRowStatus : uint8_t {
+    NotReady = 0,
+    Ready = 1,
+    InProgress = 2,
+    Finished = 3,
+    DQ = 4,
+};
+
+enum class RaceCmdKind : uint8_t {
+    SetReady = 1,
+    RequestReset = 2,
+    ToggleFinish = 3,
+};
+
+enum class LobbyEventKind : uint8_t {
+    PlayerJoin = 1,
+    PlayerLeave = 2,
+    MissionStart = 3,
+    Wasted = 4,
+    Busted = 5,
+    RaceFinish = 6,
+    RaceUndoFinish = 7,
+    RaceDQ = 8,
+    CountdownStart = 9,
+    CountdownCancel = 10,
+    RaceStart = 11,
+    RaceReset = 12,
+    ResetVote = 13,
+};
+
+inline constexpr uint8_t kVehExtraCannonFiring = 1u << 0;
+inline constexpr uint8_t kRaceRowConnected = 1u << 0;
+inline constexpr uint8_t kRaceRowVotedReset = 1u << 1;
+inline constexpr uint8_t kRaceStateFlagResetVoteActive = 1u << 0;
+inline constexpr size_t kMaxRaceRowsPerPacket = 14u;
+inline constexpr size_t kLobbyTextBufSize = 48u;
+inline constexpr uint32_t kCountdownDurationMs = 10000u;
 
 enum class RejectReason : uint8_t {
     None = 0,
@@ -206,6 +254,9 @@ struct StateVehiclePacket {
     uint8_t reserved;        // missingMask: bits 0..5 doors, bit 6/7 front/rear bumper
     uint16_t panelDamageFlags;
     uint32_t driverTorsoQuat;
+    int16_t carGunLR;        // quantized: rad * 1000.0f (rhino turret / firetruk yaw)
+    int16_t carGunUD;        // quantized: rad * 1000.0f (firetruk pitch)
+    uint8_t extraFlags;      // bit 0 = kVehExtraCannonFiring
     uint8_t boneCount;       // 0..kMaxBones (22 = full live driver HAnim pose)
     int16_t pelvisOffset[3]; // quantized: value * 1000.0f (millimeters)
     uint32_t boneQuat[kMaxBones];
@@ -221,6 +272,51 @@ struct HeartbeatPacket {
     uint32_t echoTimeMs;
 };
 
+struct RaceCommandPacket {
+    PacketHeader header;
+    uint8_t slotId;
+    uint8_t cmd; // RaceCmdKind
+    uint8_t arg; // 0/1 for SetReady & RequestReset
+    uint8_t reserved;
+    uint32_t sessionNonce;
+};
+
+struct RaceRowWire {
+    uint8_t slotId;        // kInvalidSlot if disconnected
+    uint8_t status;        // RaceRowStatus
+    uint8_t flags;         // kRaceRowConnected | kRaceRowVotedReset
+    uint8_t reserved;
+    uint32_t finishTimeMs; // valid when status == Finished
+    char nickname[kNicknameBufSize];
+};
+
+struct RaceStatePacket {
+    PacketHeader header;
+    uint8_t phase;         // RacePhase
+    uint8_t hostSlotId;
+    uint8_t flags;         // kRaceStateFlagResetVoteActive
+    uint8_t partIndex;
+    uint8_t partCount;
+    uint8_t rowCount;
+    uint8_t reserved[2];
+    uint32_t raceId;
+    uint32_t countdownRemainMs;
+    uint32_t elapsedMs;
+    uint32_t startSeq;
+    RaceRowWire rows[kMaxRaceRowsPerPacket];
+};
+
+struct LobbyEventPacket {
+    PacketHeader header;
+    uint8_t slotId;
+    uint8_t kind;          // LobbyEventKind
+    uint8_t reserved[2];
+    uint32_t sessionNonce; // zeroed before relay
+    uint32_t timeMs;       // finish time, or packed (yes<<16 | total) for ResetVote
+    char nickname[kNicknameBufSize];
+    char text[kLobbyTextBufSize];
+};
+
 #pragma pack(pop)
 
 static_assert(sizeof(PacketHeader) == 8, "PacketHeader size mismatch");
@@ -229,6 +325,9 @@ static_assert(sizeof(WelcomePacket) + 16 * sizeof(PeerSummary) <= kMaxDatagramBy
 static_assert(sizeof(StatePedPacket) <= kMaxDatagramBytes, "StatePedPacket too large");
 static_assert(sizeof(StateVehiclePacket) <= kMaxDatagramBytes, "StateVehiclePacket too large");
 static_assert(sizeof(HeartbeatPacket) <= kMaxDatagramBytes, "HeartbeatPacket too large");
+static_assert(sizeof(RaceCommandPacket) <= kMaxDatagramBytes, "RaceCommandPacket too large");
+static_assert(sizeof(RaceStatePacket) <= kMaxDatagramBytes, "RaceStatePacket too large");
+static_assert(sizeof(LobbyEventPacket) <= kMaxDatagramBytes, "LobbyEventPacket too large");
 
 inline constexpr size_t kMaxPeersInWelcome =
     (kMaxDatagramBytes - sizeof(WelcomePacket)) / sizeof(PeerSummary);
@@ -473,6 +572,52 @@ inline bool ValidateStatePed(const StatePedPacket& p, size_t len) {
     if (!IsValidWeaponType(p.weaponType))
         return false;
     return true;
+}
+
+inline void SanitizeLobbyText(const char* src, char out[kLobbyTextBufSize]) {
+    size_t j = 0;
+    if (src) {
+        for (size_t i = 0; i + 1 < kLobbyTextBufSize && src[i] != '\0'; ++i) {
+            const unsigned char c = static_cast<unsigned char>(src[i]);
+            if (c >= 0x20 && c != 0x7F) {
+                out[j++] = static_cast<char>(c);
+            }
+        }
+    }
+    while (j > 0 && out[j - 1] == ' ')
+        --j;
+    while (j < kLobbyTextBufSize)
+        out[j++] = '\0';
+}
+
+inline size_t ExpectedRaceStateSize(uint8_t rowCount) {
+    if (rowCount > kMaxRaceRowsPerPacket)
+        return 0;
+    return offsetof(RaceStatePacket, rows) + static_cast<size_t>(rowCount) * sizeof(RaceRowWire);
+}
+
+inline bool ValidateRaceState(const RaceStatePacket& p, size_t len) {
+    if (len < offsetof(RaceStatePacket, rows) || len > sizeof(RaceStatePacket))
+        return false;
+    if (p.rowCount > kMaxRaceRowsPerPacket || p.partCount == 0 || p.partIndex >= p.partCount)
+        return false;
+    if (len != ExpectedRaceStateSize(p.rowCount))
+        return false;
+    return true;
+}
+
+inline void FormatRaceTimeMs(uint32_t ms, char out[24]) {
+    const uint32_t totalSec = ms / 1000u;
+    const uint32_t sec = totalSec % 60u;
+    const uint32_t totalMin = totalSec / 60u;
+    if (totalMin >= 60u) {
+        const uint32_t hr = totalMin / 60u;
+        const uint32_t min = totalMin % 60u;
+        out[0] = '\0';
+        std::snprintf(out, 24, "%u:%02u:%02u", hr, min, sec);
+    } else {
+        std::snprintf(out, 24, "%02u:%02u", totalMin, sec);
+    }
 }
 
 inline bool ValidateStateVehicle(const StateVehiclePacket& p, size_t len) {

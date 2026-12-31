@@ -27,8 +27,11 @@ enum ControlId : int {
     kIdHkPanel,
     kIdHkGhosts,
     kIdHkNametags,
+    kIdHkLobby,
+    kIdHkFinish,
     kIdConnect,
     kIdSave,
+    kIdLobby,
     kIdHide,
 };
 
@@ -145,7 +148,7 @@ void UiWindow::RunLoop() {
         CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Microsoft YaHei UI");
 
     constexpr int kWinW = 470;
-    constexpr int kWinH = 540;
+    constexpr int kWinH = 610;
     const int sx = (GetSystemMetrics(SM_CXSCREEN) - kWinW) / 2;
     const int sy = (GetSystemMetrics(SM_CYSCREEN) - kWinH) / 2;
 
@@ -175,9 +178,10 @@ void UiWindow::CreateControls(HWND hwnd) {
     // Connection group
     grpConn_ = MakeCtrl(0, L"BUTTON", L"", BS_GROUPBOX, 12, 10, 430, 132, hwnd, 0, font_, selfModule_);
     lblHost_ = MakeCtrl(0, L"STATIC", L"", 0, 24, 34, 120, 20, hwnd, 0, font_, selfModule_);
-    edtHost_ = MakeCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 150, 31, 185, 24, hwnd, kIdHost, font_, selfModule_);
-    lblPort_ = MakeCtrl(0, L"STATIC", L"", 0, 344, 34, 42, 20, hwnd, 0, font_, selfModule_);
-    edtPort_ = MakeCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", ES_NUMBER | WS_TABSTOP, 386, 31, 44, 24, hwnd, kIdPort, font_, selfModule_);
+    edtHost_ = MakeCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 150, 31, 174, 24, hwnd, kIdHost, font_, selfModule_);
+    lblPort_ = MakeCtrl(0, L"STATIC", L"", 0, 332, 34, 40, 20, hwnd, 0, font_, selfModule_);
+    edtPort_ = MakeCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP, 372, 31, 58, 24, hwnd, kIdPort, font_, selfModule_);
+    SendMessageW(edtPort_, EM_LIMITTEXT, 5, 0);
     lblNick_ = MakeCtrl(0, L"STATIC", L"", 0, 24, 68, 120, 20, hwnd, 0, font_, selfModule_);
     edtNick_ = MakeCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 150, 65, 280, 24, hwnd, kIdNick, font_, selfModule_);
     SendMessageW(edtNick_, EM_LIMITTEXT, static_cast<WPARAM>(kMaxNicknameLen), 0);
@@ -205,21 +209,26 @@ void UiWindow::CreateControls(HWND hwnd) {
     cmbLang_ = MakeCtrl(0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, 150, 271, 280, 120, hwnd, kIdLang, font_, selfModule_);
 
     // Hotkeys group
-    grpHk_ = MakeCtrl(0, L"BUTTON", L"", BS_GROUPBOX, 12, 316, 430, 114, hwnd, 0, font_, selfModule_);
+    grpHk_ = MakeCtrl(0, L"BUTTON", L"", BS_GROUPBOX, 12, 316, 430, 166, hwnd, 0, font_, selfModule_);
     lblHkPanel_ = MakeCtrl(0, L"STATIC", L"", 0, 24, 340, 150, 20, hwnd, 0, font_, selfModule_);
     edtHkPanel_ = MakeCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 180, 337, 250, 22, hwnd, kIdHkPanel, font_, selfModule_);
     lblHkGhosts_ = MakeCtrl(0, L"STATIC", L"", 0, 24, 366, 150, 20, hwnd, 0, font_, selfModule_);
     edtHkGhosts_ = MakeCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 180, 363, 250, 22, hwnd, kIdHkGhosts, font_, selfModule_);
     lblHkNametags_ = MakeCtrl(0, L"STATIC", L"", 0, 24, 392, 150, 20, hwnd, 0, font_, selfModule_);
     edtHkNametags_ = MakeCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 180, 389, 250, 22, hwnd, kIdHkNametags, font_, selfModule_);
+    lblHkLobby_ = MakeCtrl(0, L"STATIC", L"", 0, 24, 418, 150, 20, hwnd, 0, font_, selfModule_);
+    edtHkLobby_ = MakeCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 180, 415, 250, 22, hwnd, kIdHkLobby, font_, selfModule_);
+    lblHkFinish_ = MakeCtrl(0, L"STATIC", L"", 0, 24, 444, 150, 20, hwnd, 0, font_, selfModule_);
+    edtHkFinish_ = MakeCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 180, 441, 250, 22, hwnd, kIdHkFinish, font_, selfModule_);
 
-    lblHkHint_ = MakeCtrl(0, L"STATIC", L"", 0, 14, 434, 426, 18, hwnd, 0, font_, selfModule_);
+    lblHkHint_ = MakeCtrl(0, L"STATIC", L"", 0, 14, 488, 426, 18, hwnd, 0, font_, selfModule_);
 
     // Buttons & status
-    btnConnect_ = MakeCtrl(0, L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 14, 456, 145, 28, hwnd, kIdConnect, font_, selfModule_);
-    btnSave_ = MakeCtrl(0, L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 169, 456, 130, 28, hwnd, kIdSave, font_, selfModule_);
-    btnHide_ = MakeCtrl(0, L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 309, 456, 130, 28, hwnd, kIdHide, font_, selfModule_);
-    lblStatus_ = MakeCtrl(0, L"STATIC", L"", 0, 14, 490, 428, 22, hwnd, 0, font_, selfModule_);
+    btnConnect_ = MakeCtrl(0, L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 14, 510, 120, 28, hwnd, kIdConnect, font_, selfModule_);
+    btnSave_ = MakeCtrl(0, L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 142, 510, 102, 28, hwnd, kIdSave, font_, selfModule_);
+    btnLobby_ = MakeCtrl(0, L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 252, 510, 96, 28, hwnd, kIdLobby, font_, selfModule_);
+    btnHide_ = MakeCtrl(0, L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 356, 510, 84, 28, hwnd, kIdHide, font_, selfModule_);
+    lblStatus_ = MakeCtrl(0, L"STATIC", L"", 0, 14, 544, 428, 22, hwnd, 0, font_, selfModule_);
 
     ApplyLanguage();
     PopulateFromConfig();
@@ -251,8 +260,11 @@ void UiWindow::ApplyLanguage() {
     SetTextW(lblHkPanel_, s.lblHkPanel);
     SetTextW(lblHkGhosts_, s.lblHkGhosts);
     SetTextW(lblHkNametags_, s.lblHkNametags);
+    SetTextW(lblHkLobby_, s.lblHkLobby);
+    SetTextW(lblHkFinish_, s.lblHkFinish);
     SetTextW(lblHkHint_, s.statusReplayHint);
     SetTextW(btnSave_, s.btnSave);
+    SetTextW(btnLobby_, s.btnOpenLobby);
     SetTextW(btnHide_, s.btnClose);
 
     SendMessageW(cmbNametag_, CB_RESETCONTENT, 0, 0);
@@ -294,6 +306,8 @@ void UiWindow::PopulateFromConfig() {
     SetTextW(edtHkPanel_, Utf8ToWide(FormatHotkey(c.hkTogglePanel)).c_str());
     SetTextW(edtHkGhosts_, Utf8ToWide(FormatHotkey(c.hkToggleGhosts)).c_str());
     SetTextW(edtHkNametags_, Utf8ToWide(FormatHotkey(c.hkCycleNametags)).c_str());
+    SetTextW(edtHkLobby_, Utf8ToWide(FormatHotkey(c.hkToggleLobby)).c_str());
+    SetTextW(edtHkFinish_, Utf8ToWide(FormatHotkey(c.hkToggleFinish)).c_str());
     updating_ = false;
 }
 
@@ -334,16 +348,20 @@ bool UiWindow::ReadControlsToConfig(ClientConfig& out, std::wstring& errMsg) {
     if (langIdx >= 0 && langIdx <= 2)
         out.language = static_cast<LanguageMode>(langIdx);
 
-    HotkeyCombo hkP{}, hkG{}, hkN{};
+    HotkeyCombo hkP{}, hkG{}, hkN{}, hkL{}, hkF{};
     if (!ParseHotkey(TrimAscii(WideToUtf8(GetTextW(edtHkPanel_))), hkP) ||
         !ParseHotkey(TrimAscii(WideToUtf8(GetTextW(edtHkGhosts_))), hkG) ||
-        !ParseHotkey(TrimAscii(WideToUtf8(GetTextW(edtHkNametags_))), hkN)) {
+        !ParseHotkey(TrimAscii(WideToUtf8(GetTextW(edtHkNametags_))), hkN) ||
+        !ParseHotkey(TrimAscii(WideToUtf8(GetTextW(edtHkLobby_))), hkL) ||
+        !ParseHotkey(TrimAscii(WideToUtf8(GetTextW(edtHkFinish_))), hkF)) {
         errMsg = s.statusBadHotkey;
         return false;
     }
     out.hkTogglePanel = hkP;
     out.hkToggleGhosts = hkG;
     out.hkCycleNametags = hkN;
+    out.hkToggleLobby = hkL;
+    out.hkToggleFinish = hkF;
     return true;
 }
 
@@ -533,6 +551,11 @@ LRESULT CALLBACK UiWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
                 self->transientStatus_ = GetStrings(parsed.language).statusSaved;
                 self->transientUntilMs_ = GetTickCount64() + 2500;
                 self->UpdateStatusText();
+                return 0;
+            }
+            if (id == kIdLobby && code == BN_CLICKED) {
+                if (self->cb_.onOpenLobby)
+                    self->cb_.onOpenLobby();
                 return 0;
             }
             if (id == kIdHide && code == BN_CLICKED) {

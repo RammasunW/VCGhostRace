@@ -80,6 +80,23 @@ float UnquantizeDoorAngle(uint8_t v) {
     return (static_cast<float>(v) / 255.0f) * kPi;
 }
 
+int16_t QuantizeGunRad(float rad) {
+    if (!IsFinite(rad)) return 0;
+    constexpr float kTwoPi = 6.28318530718f;
+    constexpr float kPi = 3.14159265359f;
+    float a = std::fmod(rad, kTwoPi);
+    if (a > kPi) a -= kTwoPi;
+    if (a < -kPi) a += kTwoPi;
+    int v = static_cast<int>(std::lround(a * 1000.0f));
+    if (v < -32767) v = -32767;
+    if (v > 32767) v = 32767;
+    return static_cast<int16_t>(v);
+}
+
+float UnquantizeGunRad(int16_t v) {
+    return static_cast<float>(v) * 0.001f;
+}
+
 } // namespace
 
 NetClient::NetClient() {
@@ -174,6 +191,9 @@ void NetClient::SubmitLocalSample(const LocalSnapshot& sample) {
         for (int di = 0; di < 6; ++di) gs.doorAngles[di] = sample.doorAngles[di];
         gs.panelDamageFlags = sample.panelDamageFlags;
         gs.missingMask = sample.missingMask;
+        gs.carGunLR = sample.carGunLR;
+        gs.carGunUD = sample.carGunUD;
+        gs.extraFlags = sample.extraFlags;
         gs.driverTorsoQuat = sample.driverTorsoQuat;
         gs.pos = sample.pos;
         gs.vel = sample.vel;
@@ -232,6 +252,55 @@ NetStatus NetClient::GetStatus() {
     return copy;
 }
 
+void NetClient::QueueRaceCommand(RaceCmdKind cmd, uint8_t arg) {
+    AcquireSRWLockExclusive(&lock_);
+    if (status_.state == ConnState::Connected && pendingCmds_.size() < 32) {
+        pendingCmds_.push_back({ cmd, arg });
+    }
+    ReleaseSRWLockExclusive(&lock_);
+}
+
+void NetClient::QueueLobbyEvent(LobbyEventKind kind, const char* text) {
+    AcquireSRWLockExclusive(&lock_);
+    if (status_.state == ConnState::Connected && pendingEvents_.size() < 32) {
+        PendingLobbyEvt ev{};
+        ev.kind = kind;
+        if (text) SanitizeLobbyText(text, ev.text);
+        pendingEvents_.push_back(ev);
+    }
+    ReleaseSRWLockExclusive(&lock_);
+}
+
+RaceStateView NetClient::GetRaceState(uint64_t nowMs) {
+    AcquireSRWLockShared(&lock_);
+    RaceStateView copy = raceState_;
+    copy.mySlotId = status_.slotId;
+    if (copy.valid && nowMs > raceStateRecvMs_) {
+        const uint64_t dt = nowMs - raceStateRecvMs_;
+        if (copy.phase == RacePhase::Countdown) {
+            copy.countdownRemainMs = (dt >= copy.countdownRemainMs)
+                ? 0u : static_cast<uint32_t>(copy.countdownRemainMs - dt);
+        } else if (copy.phase == RacePhase::Running) {
+            copy.elapsedMs += static_cast<uint32_t>(dt);
+        }
+    }
+    ReleaseSRWLockShared(&lock_);
+    return copy;
+}
+
+void NetClient::GetLobbyEvents(std::vector<LobbyEventItem>& out) {
+    AcquireSRWLockShared(&lock_);
+    out = lobbyEvents_;
+    ReleaseSRWLockShared(&lock_);
+}
+
+uint32_t NetClient::GetLobbyEventSeq() {
+    AcquireSRWLockShared(&lock_);
+    const uint32_t s = lobbyEventSeq_;
+    ReleaseSRWLockShared(&lock_);
+    return s;
+}
+
 void NetClient::ResetPeersLocked() {
     peers_.clear();
 }
@@ -262,6 +331,34 @@ void NetClient::SendOutgoing(SOCKET sock, const sockaddr_in& serverAddr, uint64_
     skinId = cfgSkinId_;
     nonce = sessionNonce_;
     ReleaseSRWLockShared(&lock_);
+
+    AcquireSRWLockExclusive(&lock_);
+    std::deque<PendingRaceCmd> cmds;
+    cmds.swap(pendingCmds_);
+    std::deque<PendingLobbyEvt> evts;
+    evts.swap(pendingEvents_);
+    ReleaseSRWLockExclusive(&lock_);
+
+    for (const PendingRaceCmd& c : cmds) {
+        RaceCommandPacket cp{};
+        cp.header = MakeHeader(PacketType::RaceCommand);
+        cp.slotId = slotId;
+        cp.cmd = static_cast<uint8_t>(c.cmd);
+        cp.arg = c.arg;
+        cp.sessionNonce = nonce;
+        sendto(sock, reinterpret_cast<const char*>(&cp), sizeof(cp), 0,
+            reinterpret_cast<const sockaddr*>(&serverAddr), sizeof(serverAddr));
+    }
+    for (const PendingLobbyEvt& ev : evts) {
+        LobbyEventPacket lp{};
+        lp.header = MakeHeader(PacketType::LobbyEvent);
+        lp.slotId = slotId;
+        lp.kind = static_cast<uint8_t>(ev.kind);
+        lp.sessionNonce = nonce;
+        std::memcpy(lp.text, ev.text, sizeof(lp.text));
+        sendto(sock, reinterpret_cast<const char*>(&lp), sizeof(lp), 0,
+            reinterpret_cast<const sockaddr*>(&serverAddr), sizeof(serverAddr));
+    }
 
     const bool stale = !local.valid || (nowMs > local.sampleTimeMs && (nowMs - local.sampleTimeMs) > 150);
     const bool hidden = stale || ((local.stateFlags & kFlagHiddenMask) != 0);
@@ -328,6 +425,9 @@ void NetClient::SendOutgoing(SOCKET sock, const sockaddr_in& serverAddr, uint64_
         pkt.reserved = local.missingMask;
         pkt.panelDamageFlags = local.panelDamageFlags;
         pkt.driverTorsoQuat = PackQuat(local.driverTorsoQuat);
+        pkt.carGunLR = QuantizeGunRad(local.carGunLR);
+        pkt.carGunUD = QuantizeGunRad(local.carGunUD);
+        pkt.extraFlags = local.extraFlags;
         pkt.boneCount = (local.boneCount <= kMaxBones) ? local.boneCount : 0;
         pkt.pelvisOffset[0] = clampMm(local.pelvisOffset.x);
         pkt.pelvisOffset[1] = clampMm(local.pelvisOffset.y);
@@ -535,6 +635,9 @@ void NetClient::HandlePacket(const uint8_t* data, size_t len, uint64_t nowMs) {
                     s.doorAngles[di] = UnquantizeDoorAngle(p->doorAngles[di]);
                 s.missingMask = p->reserved;
                 s.panelDamageFlags = p->panelDamageFlags;
+                s.carGunLR = UnquantizeGunRad(p->carGunLR);
+                s.carGunUD = UnquantizeGunRad(p->carGunUD);
+                s.extraFlags = p->extraFlags;
                 s.driverTorsoQuat = UnpackQuat(p->driverTorsoQuat);
                 s.pelvisOffset = {
                     static_cast<float>(p->pelvisOffset[0]) * 0.001f,
@@ -548,6 +651,100 @@ void NetClient::HandlePacket(const uint8_t* data, size_t len, uint64_t nowMs) {
                 s.vel = p->vel;
                 s.rot = UnpackQuat(p->quat);
                 pe.interp.Push(s);
+            }
+            ReleaseSRWLockExclusive(&lock_);
+            break;
+        }
+
+        case PacketType::RaceState: {
+            const auto* p = reinterpret_cast<const RaceStatePacket*>(data);
+            if (!ValidateRaceState(*p, len))
+                return;
+            AcquireSRWLockExclusive(&lock_);
+            if (status_.state == ConnState::Connected) {
+                lastRecvMs_ = nowMs;
+                if (p->partCount == 1) {
+                    raceState_.valid = true;
+                    raceState_.phase = static_cast<RacePhase>(p->phase);
+                    raceState_.hostSlotId = p->hostSlotId;
+                    raceState_.resetVoteActive = (p->flags & kRaceStateFlagResetVoteActive) != 0;
+                    raceState_.raceId = p->raceId;
+                    raceState_.startSeq = p->startSeq;
+                    raceState_.countdownRemainMs = p->countdownRemainMs;
+                    raceState_.elapsedMs = p->elapsedMs;
+                    raceState_.rows.resize(p->rowCount);
+                    for (uint8_t i = 0; i < p->rowCount; ++i) {
+                        RaceRowView rv{};
+                        rv.slotId = p->rows[i].slotId;
+                        rv.status = static_cast<RaceRowStatus>(p->rows[i].status);
+                        rv.connected = (p->rows[i].flags & kRaceRowConnected) != 0;
+                        rv.votedReset = (p->rows[i].flags & kRaceRowVotedReset) != 0;
+                        rv.finishTimeMs = p->rows[i].finishTimeMs;
+                        SanitizeNickname(p->rows[i].nickname, rv.nickname);
+                        raceState_.rows[i] = rv;
+                    }
+                    raceStateRecvMs_ = nowMs;
+                } else {
+                    if (p->partIndex == 0 || assemblingRaceId_ != p->raceId) {
+                        assemblingRaceId_ = p->raceId;
+                        assemblingPartsMask_ = 0;
+                        assemblingRows_.clear();
+                    }
+                    const size_t base = static_cast<size_t>(p->partIndex) * kMaxRaceRowsPerPacket;
+                    if (assemblingRows_.size() < base + p->rowCount)
+                        assemblingRows_.resize(base + p->rowCount);
+                    for (uint8_t i = 0; i < p->rowCount; ++i) {
+                        RaceRowView rv{};
+                        rv.slotId = p->rows[i].slotId;
+                        rv.status = static_cast<RaceRowStatus>(p->rows[i].status);
+                        rv.connected = (p->rows[i].flags & kRaceRowConnected) != 0;
+                        rv.votedReset = (p->rows[i].flags & kRaceRowVotedReset) != 0;
+                        rv.finishTimeMs = p->rows[i].finishTimeMs;
+                        SanitizeNickname(p->rows[i].nickname, rv.nickname);
+                        assemblingRows_[base + i] = rv;
+                    }
+                    if (p->partIndex < 8) {
+                        assemblingPartsMask_ |= static_cast<uint8_t>(1u << p->partIndex);
+                    }
+                    const uint8_t needMask = (p->partCount >= 8)
+                        ? 0xFFu : static_cast<uint8_t>((1u << p->partCount) - 1u);
+                    if ((assemblingPartsMask_ & needMask) == needMask) {
+                        raceState_.valid = true;
+                        raceState_.phase = static_cast<RacePhase>(p->phase);
+                        raceState_.hostSlotId = p->hostSlotId;
+                        raceState_.resetVoteActive = (p->flags & kRaceStateFlagResetVoteActive) != 0;
+                        raceState_.raceId = p->raceId;
+                        raceState_.startSeq = p->startSeq;
+                        raceState_.countdownRemainMs = p->countdownRemainMs;
+                        raceState_.elapsedMs = p->elapsedMs;
+                        raceState_.rows = assemblingRows_;
+                        raceStateRecvMs_ = nowMs;
+                    }
+                }
+            }
+            ReleaseSRWLockExclusive(&lock_);
+            break;
+        }
+
+        case PacketType::LobbyEvent: {
+            if (len != sizeof(LobbyEventPacket))
+                return;
+            const auto* ev = reinterpret_cast<const LobbyEventPacket*>(data);
+            AcquireSRWLockExclusive(&lock_);
+            if (status_.state == ConnState::Connected) {
+                lastRecvMs_ = nowMs;
+                LobbyEventItem item{};
+                item.seq = ++lobbyEventSeq_;
+                GetLocalTime(&item.localTime);
+                item.kind = static_cast<LobbyEventKind>(ev->kind);
+                item.timeMs = ev->timeMs;
+                if (ev->nickname[0] != '\0')
+                    SanitizeNickname(ev->nickname, item.nickname);
+                SanitizeLobbyText(ev->text, item.text);
+                lobbyEvents_.push_back(item);
+                if (lobbyEvents_.size() > 512) {
+                    lobbyEvents_.erase(lobbyEvents_.begin());
+                }
             }
             ReleaseSRWLockExclusive(&lock_);
             break;

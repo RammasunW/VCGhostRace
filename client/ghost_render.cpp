@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include "../shared/config_util.h"
 #include "../shared/vehicle_catalog.h"
 
 namespace vcgr {
@@ -177,6 +178,32 @@ bool GhostRenderer::Install(const AddrTable* addr, NetClient* net, const ClientC
         logFn_("WARNING: ShutdownRenderWare call site bytes differed; skipping shutdown hook.");
     }
 
+    // Hook FrontendIdle & Pause menu CFont::DrawFonts sites so countdown & auto-New-Game work on menus too.
+    BYTE* siteMenu = reinterpret_cast<BYTE*>(addr_->callSiteDrawFontsMenu);
+    if (MatchesBytes(addr_->callSiteDrawFontsMenu, addr_->expectedCallDrawFontsMenu, 5)) {
+        std::memcpy(origDrawFontsMenu_, siteMenu, 5);
+        origDrawFontsMenuFn_ = reinterpret_cast<VoidFn>(
+            siteMenu + 5 + *reinterpret_cast<const int32_t*>(origDrawFontsMenu_ + 1));
+        patchDrawFontsMenu_[0] = 0xE8;
+        const int32_t relM = static_cast<int32_t>(
+            reinterpret_cast<uintptr_t>(&DrawFontsMenuDetour) - reinterpret_cast<uintptr_t>(siteMenu + 5));
+        std::memcpy(patchDrawFontsMenu_ + 1, &relM, 4);
+        if (WriteProtectedBytes(siteMenu, patchDrawFontsMenu_, 5))
+            menuHookInstalled_ = true;
+    }
+    BYTE* sitePause = reinterpret_cast<BYTE*>(addr_->callSiteDrawFontsPause);
+    if (MatchesBytes(addr_->callSiteDrawFontsPause, addr_->expectedCallDrawFontsPause, 5)) {
+        std::memcpy(origDrawFontsPause_, sitePause, 5);
+        origDrawFontsPauseFn_ = reinterpret_cast<VoidFn>(
+            sitePause + 5 + *reinterpret_cast<const int32_t*>(origDrawFontsPause_ + 1));
+        patchDrawFontsPause_[0] = 0xE8;
+        const int32_t relP = static_cast<int32_t>(
+            reinterpret_cast<uintptr_t>(&DrawFontsPauseDetour) - reinterpret_cast<uintptr_t>(sitePause + 5));
+        std::memcpy(patchDrawFontsPause_ + 1, &relP, 4);
+        if (WriteProtectedBytes(sitePause, patchDrawFontsPause_, 5))
+            pauseHookInstalled_ = true;
+    }
+
     hooksInstalled_ = true;
     return true;
 }
@@ -191,6 +218,18 @@ void GhostRenderer::Remove(bool destroyRwObjects) {
         WriteProtectedBytes(site1, origRenderEffects_, 5);
     if (std::memcmp(site2, patchDrawFonts_, 5) == 0)
         WriteProtectedBytes(site2, origDrawFonts_, 5);
+    if (menuHookInstalled_) {
+        BYTE* siteMenu = reinterpret_cast<BYTE*>(addr_->callSiteDrawFontsMenu);
+        if (std::memcmp(siteMenu, patchDrawFontsMenu_, 5) == 0)
+            WriteProtectedBytes(siteMenu, origDrawFontsMenu_, 5);
+        menuHookInstalled_ = false;
+    }
+    if (pauseHookInstalled_) {
+        BYTE* sitePause = reinterpret_cast<BYTE*>(addr_->callSiteDrawFontsPause);
+        if (std::memcmp(sitePause, patchDrawFontsPause_, 5) == 0)
+            WriteProtectedBytes(sitePause, origDrawFontsPause_, 5);
+        pauseHookInstalled_ = false;
+    }
     if (shutdownHookInstalled_) {
         BYTE* site3 = reinterpret_cast<BYTE*>(addr_->callSiteShutdownRw);
         if (std::memcmp(site3, patchShutdownRw_, 5) == 0)
@@ -237,6 +276,20 @@ void __cdecl GhostRenderer::DrawFonts2dDetour() {
         g_instance->origDrawFontsFn_();
 }
 
+void __cdecl GhostRenderer::DrawFontsMenuDetour() {
+    if (g_instance)
+        g_instance->OnBeforeDrawFontsOverlay(true);
+    if (g_instance && g_instance->origDrawFontsMenuFn_)
+        g_instance->origDrawFontsMenuFn_();
+}
+
+void __cdecl GhostRenderer::DrawFontsPauseDetour() {
+    if (g_instance)
+        g_instance->OnBeforeDrawFontsOverlay(true);
+    if (g_instance && g_instance->origDrawFontsPauseFn_)
+        g_instance->origDrawFontsPauseFn_();
+}
+
 void __cdecl GhostRenderer::ShutdownRwDetour() {
     if (g_instance)
         g_instance->OnBeforeShutdownRw();
@@ -248,6 +301,8 @@ void GhostRenderer::OnBeforeShutdownRw() {
     if (rwShuttingDown_)
         return;
     rwShuttingDown_ = true;
+    if (beforeQuitCb_)
+        beforeQuitCb_();
     frameGhosts_.clear();
     assets_.Shutdown(true);
     if (logFn_)
@@ -465,6 +520,24 @@ void GhostRenderer::SampleLocalPlayer(uint64_t nowMs) {
             if (vinfo && vinfo->kind == VehicleKind::RealHeli) {
                 snap.rotorAngle = snap.wheelRot[1];
             } else {
+                const float gunLR = *reinterpret_cast<const float*>(vb + offsets::kAutoCarGunLR);
+                const float gunUD = *reinterpret_cast<const float*>(vb + offsets::kAutoCarGunUD);
+                snap.carGunLR = IsFinite(gunLR) ? gunLR : 0.0f;
+                snap.carGunUD = IsFinite(gunUD) ? gunUD : 0.0f;
+                if (modelId == 137) { // firetruk: read-only check on CWaterCannons::aCannons[3]
+                    const uint32_t curTime = *reinterpret_cast<const uint32_t*>(addr_->timerMs);
+                    const uint32_t vehId = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(veh));
+                    for (size_t ci = 0; ci < offsets::kWaterCannonCount; ++ci) {
+                        const BYTE* wc = reinterpret_cast<const BYTE*>(
+                            addr_->waterCannons + ci * offsets::kWaterCannonStride);
+                        const uint32_t cid = *reinterpret_cast<const uint32_t*>(wc + offsets::kWaterCannonId);
+                        const uint32_t tCreated = *reinterpret_cast<const uint32_t*>(wc + offsets::kWaterCannonTimeCreated);
+                        if (cid == vehId && (curTime - tCreated) < 120u) {
+                            snap.extraFlags |= kVehExtraCannonFiring;
+                            break;
+                        }
+                    }
+                }
                 const float halfSteer = -snap.steerAngle * 0.25f;
                 snap.driverTorsoQuat = NormalizeQuat({ 0.0f, 0.0f, std::sin(halfSteer), std::cos(halfSteer) });
                 snap.stateFlags |= kFlagHasDriverPose;
@@ -547,13 +620,184 @@ void GhostRenderer::OnAfterRenderEffects() {
     }
 }
 
-void GhostRenderer::OnBeforeDrawFonts2d() {
-    if (rwShuttingDown_ || frameGhosts_.empty())
+void GhostRenderer::ProcessRaceAndLocalEvents(uint64_t nowMs) {
+    if (!addr_ || !net_)
         return;
+
+    const NetStatus netSt = net_->GetStatus();
+    if (netSt.state != ConnState::Connected) {
+        startSeqInitialized_ = false;
+        prevWbState_ = 0;
+        lastMissionTitle_.clear();
+        return;
+    }
+
+    // 1. Auto-start New Game on server countdown completion (works from ANY menu page or in-game).
+    const RaceStateView rs = net_->GetRaceState(nowMs);
+    if (rs.valid) {
+        if (!startSeqInitialized_) {
+            startSeqInitialized_ = true;
+            lastSeenStartSeq_ = rs.startSeq;
+        } else if (rs.startSeq > lastSeenStartSeq_) {
+            lastSeenStartSeq_ = rs.startSeq;
+            goBannerUntilMs_ = nowMs + 1600u;
+            *reinterpret_cast<uint8_t*>(addr_->menuManager + offsets::kMenuWantToLoad) = 0;
+            *reinterpret_cast<uint8_t*>(addr_->menuManager + offsets::kMenuWantToRestart) = 1;
+            if (*reinterpret_cast<const uint8_t*>(addr_->menuManager + offsets::kMenuActive) != 0) {
+                *reinterpret_cast<uint8_t*>(addr_->menuManager + offsets::kMenuShutDownReq) = 1;
+            }
+            if (logFn_)
+                logFn_("RaceStart: triggered New Game from server countdown.");
+        }
+    }
+
+    const int32_t gameState = *reinterpret_cast<const int32_t*>(addr_->gGameState);
+    if (gameState != addr_->playingGameState)
+        return;
+
+    // 2. Wasted / Busted edge detection on local player (CWorld::Players[0].m_WBState).
+    const int8_t wbState = *reinterpret_cast<const int8_t*>(addr_->players + offsets::kPlayerWbState);
+    if (wbState != prevWbState_) {
+        if (wbState == 1)
+            net_->QueueLobbyEvent(LobbyEventKind::Wasted);
+        else if (wbState == 2)
+            net_->QueueLobbyEvent(LobbyEventKind::Busted);
+        prevWbState_ = wbState;
+    }
+
+    // 3. Mission start title detection (read-only watch on CMessages::BIGMessages[1].m_Stack[0].m_pText).
+    const uint16_t* msgPtr = *reinterpret_cast<const uint16_t* const*>(
+        addr_->bigMessages + 1u * offsets::kBigMsgStride);
+    if (msgPtr) {
+        wchar_t wideBuf[kLobbyTextBufSize] = {};
+        size_t len = 0;
+        size_t idx = 0;
+        while (len + 1 < kLobbyTextBufSize && idx < 128) {
+            const uint16_t ch = msgPtr[idx] & 0x7FFFu; // strip JP font flag bit if present
+            if (ch == 0) break;
+            if (ch == '~' && msgPtr[idx + 1] != 0) {
+                size_t k = idx + 1;
+                while (k < 128 && (msgPtr[k] & 0x7FFFu) != 0 && (msgPtr[k] & 0x7FFFu) != '~')
+                    ++k;
+                if (k < 128 && (msgPtr[k] & 0x7FFFu) == '~') {
+                    idx = k + 1;
+                    continue;
+                }
+            }
+            wideBuf[len++] = static_cast<wchar_t>(ch);
+            ++idx;
+        }
+        wideBuf[len] = L'\0';
+        std::string utf8 = TrimAscii(WideToUtf8(wideBuf));
+        if (!utf8.empty() && (utf8 != lastMissionTitle_ || (nowMs - lastMissionSentMs_) > 8000u)) {
+            lastMissionTitle_ = utf8;
+            lastMissionSentMs_ = nowMs;
+            net_->QueueLobbyEvent(LobbyEventKind::MissionStart, utf8.c_str());
+        }
+    } else if (!lastMissionTitle_.empty() && (nowMs - lastMissionSentMs_) > 6000u) {
+        lastMissionTitle_.clear();
+    }
+}
+
+void GhostRenderer::DrawCountdownAndTimer(uint64_t nowMs, bool inGameplay) {
+    if (!addr_ || !net_)
+        return;
+    const NetStatus netSt = net_->GetStatus();
+    if (netSt.state != ConnState::Connected)
+        return;
+    const RaceStateView rs = net_->GetRaceState(nowMs);
+    if (!rs.valid)
+        return;
+
+    const bool showCountdown = (rs.phase == RacePhase::Countdown && rs.countdownRemainMs > 0);
+    const bool showGo = (nowMs < goBannerUntilMs_);
+    const bool showTimer = inGameplay && (rs.phase == RacePhase::Running);
+    if (!showCountdown && !showGo && !showTimer)
+        return;
+
+    BYTE savedDetails[0x60] = {};
+    void* detailsPtr = reinterpret_cast<void*>(addr_->fontDetails);
+    std::memcpy(savedDetails, detailsPtr, sizeof(savedDetails));
+
+    auto setScale = reinterpret_cast<FontFloat2Fn>(addr_->fontSetScale);
+    auto setColor = reinterpret_cast<FontColorFn>(addr_->fontSetColor);
+    auto setDropColor = reinterpret_cast<FontColorFn>(addr_->fontSetDropColor);
+    auto setDropShadow = reinterpret_cast<FontShortFn>(addr_->fontSetDropShadowPos);
+    auto setFontStyle = reinterpret_cast<FontShortFn>(addr_->fontSetFontStyle);
+    auto setPropOn = reinterpret_cast<VoidFn>(addr_->fontSetPropOn);
+    auto setBgOff = reinterpret_cast<VoidFn>(addr_->fontSetBackgroundOff);
+    auto setJustifyOff = reinterpret_cast<VoidFn>(addr_->fontSetJustifyOff);
+    auto setRightJustifyOff = reinterpret_cast<VoidFn>(addr_->fontSetRightJustifyOff);
+    auto setCentreOn = reinterpret_cast<VoidFn>(addr_->fontSetCentreOn);
+    auto setCentreSize = reinterpret_cast<FontFloatFn>(addr_->fontSetCentreSize);
+    auto setAlphaFade = reinterpret_cast<FontFloatFn>(addr_->fontSetAlphaFade);
+    auto printW = reinterpret_cast<FontPrintFn>(addr_->fontPrintStringW);
+
+    setFontStyle(1);
+    setPropOn();
+    setBgOff();
+    setJustifyOff();
+    setRightJustifyOff();
+    setCentreOn();
+    setCentreSize(640.0f);
+    setAlphaFade(255.0f);
+    setDropShadow(2);
+    const CRGBA shadow{ 0, 0, 0, 235 };
+    setDropColor(&shadow);
+
+    auto printAsciiCenter = [&](float x, float y, float sx, float sy, const CRGBA& col, const char* txt) {
+        unsigned short ws[32] = {};
+        for (size_t i = 0; i < 31 && txt[i] != '\0'; ++i)
+            ws[i] = static_cast<unsigned char>(txt[i]);
+        setScale(sx, sy);
+        setColor(&col);
+        printW(x, y, ws);
+    };
+
+    if (showCountdown) {
+        const uint32_t secs = (rs.countdownRemainMs + 999u) / 1000u;
+        char cbuf[16] = {};
+        std::snprintf(cbuf, sizeof(cbuf), "%u", secs);
+        const CRGBA col = (secs <= 3) ? CRGBA{ 255, 90, 90, 255 } : CRGBA{ 255, 225, 80, 255 };
+        printAsciiCenter(320.0f, 150.0f, 2.2f, 4.2f, col, cbuf);
+    } else if (showGo) {
+        const CRGBA col{ 80, 255, 130, 255 };
+        printAsciiCenter(320.0f, 150.0f, 2.2f, 4.2f, col, "GO!");
+    }
+
+    if (showTimer) {
+        char tbuf[24] = {};
+        FormatRaceTimeMs(rs.elapsedMs, tbuf);
+        const CRGBA col{ 245, 245, 255, 235 };
+        printAsciiCenter(320.0f, 14.0f, 0.72f, 1.40f, col, tbuf);
+    }
+
+    std::memcpy(detailsPtr, savedDetails, sizeof(savedDetails));
+}
+
+void GhostRenderer::OnBeforeDrawFontsOverlay(bool /*allowMenu*/) {
+    if (rwShuttingDown_)
+        return;
+    const uint64_t nowMs = GetTickCount64();
+    ProcessRaceAndLocalEvents(nowMs);
+    DrawCountdownAndTimer(nowMs, false);
+}
+
+void GhostRenderer::OnBeforeDrawFonts2d() {
+    if (rwShuttingDown_)
+        return;
+    const uint64_t nowMs = GetTickCount64();
+    ProcessRaceAndLocalEvents(nowMs);
+
     const int32_t gameState = *reinterpret_cast<const int32_t*>(addr_->gGameState);
     const uint8_t cutscene = *reinterpret_cast<const uint8_t*>(addr_->cutsceneRunning);
     const uint8_t menuActive = *reinterpret_cast<const uint8_t*>(addr_->menuManager + offsets::kMenuActive);
     const uint8_t replayMode = *reinterpret_cast<const uint8_t*>(addr_->replayMode);
+    if (gameState == addr_->playingGameState && menuActive == 0) {
+        DrawCountdownAndTimer(nowMs, true);
+    }
+    if (frameGhosts_.empty())
+        return;
     if (gameState != addr_->playingGameState || cutscene != 0 || menuActive != 0 || replayMode == 1)
         return;
 
