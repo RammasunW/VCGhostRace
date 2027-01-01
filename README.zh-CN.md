@@ -11,7 +11,7 @@
 - **零速通干扰：** 绝不调用 `CStreaming::RequestModel`，不向 `CWorld`/`CPools` 插入实体，不调用 `CGeneral::GetRandomNumber()`，无碰撞、无音效、无粒子特效、无雷达图标、无游戏内光晕/点光源池写入（已在实机日志中验证 `CStreamingChk UNCHANGED`）。
 - **私有只读资源缓存：** 通过独立 LRU 缓存从 `models\gta3.img`、`models\generic\wheels.{TXD,DFF}` 和 `data\carcols.dat` 加载人物、武器（含 `cellphone`）和载具（`130–236`），上限 `32` 人物 / `24` 武器 / `24` 载具，每帧最多加载 `1` 项。
 - **实时动作与载具同步：** 紧凑量化 22 骨骼 `HAnim` 动作（覆盖步行、摩托俯仰压弯、车内动作及开车射击），并同步配色、转向/轮转、旋翼/螺旋桨、坦克炮塔与消防车水炮、车门/损坏、缺失保险杠/车门，以及纯视觉车灯和闪烁警灯。
-- **比赛大厅、计分板与进度浮窗（`F7` / `F9` / 按住 `F5`）：** 持久计分板（`Name` / `Time`，进行中显示玩家当前 SCM 任务名而非笼统的 `IN PROGRESS`，断线保留已完赛成绩，进行中断线记为 `DQ`）、带 `[本地时间] [比赛时间]` 的双语大厅消息流、全员完赛时自动暂停的通用计时（`MM:SS` / `H:MM:SS`）、游戏内按住 `F5` 进度浮窗、全员准备 10 秒倒计时（支持 1 人测试，自动从菜单或游戏内开始新游戏）、房主直接重置或非房主全票投票重置，并在退出游戏时自动导出 UTF-8 格式的 `Race[YYYY-MM-DD-HH-MM].txt`（含计分板与大厅日志）。
+- **比赛大厅、计分板与进度浮窗（`F7` / `F9` / `F5`）：** 持久计分板（`Name` / `Time`，进行中显示玩家当前 SCM 任务名而非笼统的 `IN PROGRESS`，断线保留已完赛成绩，进行中断线记为 `DQ`）、带 `[本地时间] [比赛时间]` 的双语大厅消息流、全员完赛时自动暂停的通用计时（`MM:SS` / `H:MM:SS`）、两种游戏内进度浮窗模式（`ProgressOverlayMode=0` 按住 `F5` 居中显示，`1` 始终显示于右下角小字）、全员准备 10 秒倒计时（支持 1 人测试，自动从菜单或游戏内开始新游戏）、房主直接重置或非房主全票投票重置，并在退出游戏时自动导出 UTF-8 格式的 `Race[YYYY-MM-DD-HH-MM].txt`（含计分板与大厅日志）。
 - **回放冻结：** 播放回放（`F1`–`F3`）时，对手屏幕上的幽灵会固定在回放前的位置，不会跳到回放镜头。
 - **双语界面：** 原生 Win32 设置/连接窗口（`EN` / `简体中文`，`Language=auto` 自动识别系统语言）。
 - **兼容性：** 兼容 `SpeedrunSilentPatchVC.asi`（SSP）、`zz_VC-LocalUserFiles.asi`（全程使用绝对路径）及 `d3d8to9` 封装（通过 `RwD3D8SetRenderState` 使用标准 D3D8 状态）。
@@ -50,13 +50,18 @@
 
 昵称显示模式：`0` = 墙后隐藏，`1` = 100 单位内穿墙显示（默认），`2` = 始终显示。
 
+进度浮窗模式（`VCGhostRace.ini` 的 `[Display] ProgressOverlayMode` 或 `F8` 下拉框）：`0` = 按住 `HoldProgress` 热键时居中显示（默认 `F5`），`1` = 始终显示于右下角（小字紧凑布局；按住 `F5` 时临时放大至居中视图）。
+
 ## 单机自测与多幽灵测试
 
 - **回环自幽灵：** 在 `F8` 面板勾选 **Loopback**（或在 `VCGhostRace.ini` 的 `[Debug]` 中设置 `Loopback=1`），即可看到延迟后的自己。
 - **模拟对手工具（开发构建）：** 启动 `VCGhostRaceServer.exe`，游戏内关闭 Loopback 并连接到 `127.0.0.1:27888`，然后运行：
   ```powershell
-  build\fake_peer.exe --count 5     # 在你周围生成警车、摩托、行人、直升机、跑车
-  build\fake_peer.exe --count 19    # 压测 20 人满房（自适应 15 Hz）
+  build\fake_peer.exe --count 5                       # 在你周围生成警车、摩托、行人、直升机、跑车
+  build\fake_peer.exe --count 5 --race                # 机器人自动准备并轮换真实任务名
+  build\fake_peer.exe --count 5 --race --finish-after 10  # 错峰完赛（测试计时暂停）
+  build\fake_peer.exe --game intl --count 5 --race    # 国际版 1.0 机器人
+  build\fake_peer.exe --count 19                      # 压测 20 人满房（自适应 15 Hz）
   ```
 
 ## 构建与打包
@@ -75,6 +80,8 @@
 
 ## 文档
 
+- [开发者与维护者交接文档 (简体中文)](docs/HANDOFF.zh-CN.md)
+- [Contributor & Maintainer Handoff Guide (EN)](docs/HANDOFF.md)
 - [架构设计](docs/ARCHITECTURE.md)
 - [网络协议规范（v5）](docs/PROTOCOL.md)
 - [JP 已验证地址与兼容性记录](docs/JP_ADDRESSES.md)

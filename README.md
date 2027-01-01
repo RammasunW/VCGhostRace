@@ -11,7 +11,7 @@ Display opponents in singleplayer **Grand Theft Auto: Vice City** speedrun races
 - **Zero speedrun interference:** Never calls `CStreaming::RequestModel`, never allocates entities in `CWorld`/`CPools`, never calls `CGeneral::GetRandomNumber()`, zero collision, zero audio, zero particle FX, zero radar blips, and zero game corona/point-light writes. Verified live (`CStreamingChk UNCHANGED`).
 - **Private read-only assets:** Streams peds, weapons (incl. `cellphone`), vehicles (`130–236`), `models\generic\wheels.{TXD,DFF}`, and `data\carcols.dat` through a bounded LRU cache (`32` peds / `24` weapons / `24` vehicles, max `1` load per frame).
 - **Live pose & vehicle sync:** Quantized 22-bone `HAnim` local rotations (both on-foot and driving/bike-leaning/drive-by), vehicle colors, steering/wheel spin, bike lean, heli rotors, boat props, Rhino turret & Firetruck water cannon, swinging doors, damaged/missing panels, plus visual-only headlights and flashing sirens.
-- **Race lobby, scoreboard & progress overlay (`F7` / `F9` / hold `F5`):** Persistent scoreboard (`Name` / `Time`, showing each racer's current SCM mission instead of generic `IN PROGRESS`, keeping `FINISHED` times, and marking mid-race disconnects as `DQ`), bilingual lobby event feed with `[LocalTime] [RaceTime]` timestamps during a race, universal `MM:SS` / `H:MM:SS` timer that pauses automatically once all connected racers finish, hold-`F5` in-game progress overlay, 10 s synchronized Ready countdown (auto-starts New Game from menu or in-game, allows 1 player for solo testing), host reset / unanimous non-host reset vote, and automatic UTF-8 `Race[YYYY-MM-DD-HH-MM].txt` export on quit.
+- **Race lobby, scoreboard & progress overlay (`F7` / `F9` / `F5`):** Persistent scoreboard (`Name` / `Time`, showing each racer's current SCM mission instead of generic `IN PROGRESS`, keeping `FINISHED` times, and marking mid-race disconnects as `DQ`), bilingual lobby event feed with `[LocalTime] [RaceTime]` timestamps during a race, universal `MM:SS` / `H:MM:SS` timer that pauses automatically once all connected racers finish, two in-game progress overlay modes (`ProgressOverlayMode=0` hold `F5` centered, `1` always shown compact bottom-right corner), 10 s synchronized Ready countdown (auto-starts New Game from menu or in-game, allows 1 player for solo testing), host reset / unanimous non-host reset vote, and automatic UTF-8 `Race[YYYY-MM-DD-HH-MM].txt` export on quit.
 - **Replay freeze:** Playing a replay (`F1`–`F3`) keeps your ghost parked at its last pre-replay spot instead of teleporting to the replay camera.
 - **Bilingual UI:** Native Win32 settings/connect panel (`EN` / `简体中文`, `Language=auto` detects Windows UI language).
 - **Compatibility:** Compatible with `SpeedrunSilentPatchVC.asi` (SSP), `zz_VC-LocalUserFiles.asi` (uses absolute paths only), and `d3d8to9` wrappers (standard D3D8 states through `RwD3D8SetRenderState`).
@@ -50,13 +50,18 @@ Display opponents in singleplayer **Grand Theft Auto: Vice City** speedrun races
 
 Nametag modes: `0` = Hidden behind walls, `1` = Shown behind walls within 100 units (default), `2` = Always visible.
 
+Progress overlay modes (`[Display] ProgressOverlayMode` in `VCGhostRace.ini`, or dropdown in `F8`): `0` = Hold `HoldProgress` hotkey (default `F5`, centered), `1` = Always shown compact bottom-right corner (smaller font; holding `F5` temporarily expands the centered view).
+
 ## Local Solo & Multi-Ghost Testing
 
 - **Loopback self-ghost:** Enable **Loopback** in the `F8` panel (or `Loopback=1` under `[Debug]` in `VCGhostRace.ini`) to see your own delayed ghost.
 - **Fake-peer bot harness (dev build):** Run `VCGhostRaceServer.exe`, connect your game to `127.0.0.1:27888` (with Loopback off), then run:
   ```powershell
-  build\fake_peer.exe --count 5     # orbits police/bike/ped/heli/car bots around you
-  build\fake_peer.exe --count 19    # stress-test a full 20-player room (15 Hz)
+  build\fake_peer.exe --count 5                       # orbits police/bike/ped/heli/car bots around you
+  build\fake_peer.exe --count 5 --race                # bots Ready up & cycle real VC missions
+  build\fake_peer.exe --count 5 --race --finish-after 10  # staggered finishes (tests timer pause)
+  build\fake_peer.exe --game intl --count 5 --race    # INTL 1.0 bots
+  build\fake_peer.exe --count 19                      # stress-test a full 20-player room (15 Hz)
   ```
 
 ## Building & Packaging
@@ -75,6 +80,8 @@ Requires Visual Studio C++ Build Tools (x86):
 
 ## Documentation
 
+- [Contributor & Maintainer Handoff Guide (EN)](docs/HANDOFF.md)
+- [开发者与维护者交接文档 (简体中文)](docs/HANDOFF.zh-CN.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Protocol Specification (v5)](docs/PROTOCOL.md)
 - [Verified JP Addresses & Compatibility](docs/JP_ADDRESSES.md)
